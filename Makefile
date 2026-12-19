@@ -52,7 +52,7 @@ $(EXECUTABLE): $(OBJS)
 	$(CPP) $(OBJS) -o $@ $(LDFLAGS)
 	
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp
-	$(CPP) $(CXXFLAGS) $< -o $@
+	$(CPP) $(CXXFLAGS) -MMD -MP $< -o $@
 # $(SRC) $(EXECUTABLE) -- Dependencies for building the executable
 # $(EXECUTABLE): $(OBJS) -- Rule for linking the object files
 # rest are the commands: to link the object files and create the executable
@@ -63,8 +63,16 @@ $(EXECUTABLE2): $(OBJ2)
 	$(CPP) $(OBJ2) -o $@ $(LDFLAGS)
 # Rule for compiling the new radiSeqProfiler.cpp file
 $(OBJ_DIR)/radiSeqProfiler.o: $(SRC2)
-	$(CPP) $(CXXFLAGS) $< -o $@
+	$(CPP) $(CXXFLAGS) -MMD -MP $< -o $@
 
 # Remove all the object files and the executable
 clean:
-	rm -rf $(OBJ_DIR)/*.o $(EXECUTABLE) $(EXECUTABLE2)   
+	rm -rf $(OBJ_DIR)/*.o $(OBJ_DIR)/*.d $(EXECUTABLE) $(EXECUTABLE2) $(OBJ_DIR)/sequencing_smoke
+-include $(OBJS:.o=.d) $(OBJ2:.o=.d)
+.PHONY: all clean test
+
+$(OBJ_DIR)/sequencing_smoke: tests/sequencing_smoke.cpp $(filter-out $(OBJ_DIR)/radiSeqSimulator.o,$(OBJS))
+	$(CPP) -std=c++17 -O2 -g -fopenmp -pthread -I$(INC_DIR) $^ -o $@ -lz
+
+test: $(OBJ_DIR)/sequencing_smoke
+	python3 tests/test_sequencing.py

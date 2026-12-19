@@ -345,7 +345,7 @@ void NGSParameters::set_custom_r2_quality_profile_path(std::string* paramValue){
 }
 void NGSParameters::set_custom_read_quality_profiles(){
     r1_quality_profile = path_to_custom_r1_quality_profile;
-    r2_quality_profile = path_to_custom_r2_quality_profile;
+    r2_quality_profile = is_paired_end_seq ? path_to_custom_r2_quality_profile : "";
     if(!checkFileExists(&r1_quality_profile)){
         std::cerr<<"\n ERROR: Invalid file path or Missing files\n"
                  <<" The read quality file cannot be found at "<<path_to_custom_r1_quality_profile<<"\n";
@@ -1037,7 +1037,7 @@ void NGSParameters::success_parameter(){
     } */
     // Check if the bin size provided for calculating GC bias is zero. 
     if (get_degree_of_GC_bias()!=0.0){
-        if(get_GC_binSize() == 0){
+        if(get_GC_binSize() <= 0){
             temp_str="bin_size_for_GC_bias_estimation"; help_parameter(&temp_str);
             exit(EXIT_FAILURE);
         }

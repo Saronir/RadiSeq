@@ -171,3 +171,7 @@ To learn more about the ART toolkit:
 
 
 
+
+### Sequencer consolidation and regression tests
+
+See [sequencer refactor review notes](docs/sequencer-refactor.md) for the shared sequencing engine, compatibility changes and validation commands. Run `make test` after building to exercise the four sequencing modes.

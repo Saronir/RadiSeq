@@ -475,95 +475,25 @@ int getNextChromSeq(std::ifstream& ref_seq, std::string& chrom_seq, std::string&
 // read the chromosome sequence, and merge multiple lines together. The string passed by reference will get the value of 
 // the chromosome sequence. By calling this function in a loop, we can get all the chromosome seqs one-by-one
 //------------------------------------------------------------------------------------------------------------------------
-int getNextChromSeq_MM(const char* refSeqData, size_t refSize, size_t& position, std::string& chrom_seq, std::string& chromSeq_ID){
-/*     chrom_seq.clear();                                                                                    // Clear the previously stored value if any
-    chromSeq_ID.clear();                                                                                  // Clear the previously stored value of sequence ID if any
-    std::ostringstream tmpStringBuffer;                                                                   // Temporary Buffer string to store sequence strings to be combined
-    int success_flag = 0;                                                                                 // This will return 0 if no more sequences are left to read
-
-    if (position >= refSize){                                                                             // If we've reached the end of the memory-mapped data, return 0.
-        return 0;  
+int getNextChromSeq_MM(const char* data, size_t size, size_t& position,
+                       std::string& sequence, std::string& id, bool keep_empty){
+    sequence.clear(); id.clear();
+    while (position < size) {
+        while (position < size && data[position] != '>' && data[position] != '\0') ++position;
+        if (position == size || data[position] == '\0') return 0;
+        size_t end = position;
+        while (end < size && data[end] != '\n' && data[end] != '\0') ++end;
+        id.assign(data+position, end-position);
+        id.erase(id.find_last_not_of(" \n\r\t")+1);
+        position = end < size && data[end] == '\n' ? end+1 : end;
+        sequence.clear();
+        while (position < size && data[position] != '>' && data[position] != '\0') {
+            if (!std::isspace(static_cast<unsigned char>(data[position]))) sequence += data[position];
+            ++position;
+        }
+        if (keep_empty || !sequence.empty()) return 1;
     }
-
-    while (position < refSize && refSeqData[position] != '>' && refSeqData[position] != '\0'){
-        position ++;
-    }
-
-    if (refSeqData[position] == '>'){                                                                     // If the character is '>', it is the start of the chrom ID
-        size_t end = position;                                                                            // A variable to hold the end position of the chrom ID
-        while (end < refSize && refSeqData[end] != '\n'){                                                 // Find the end of the chrom ID line
-            end++;
-        }
-        chromSeq_ID = std::string(&refSeqData[position], end - position);                                 // Get a substring from 'position' to 'end' from genomeTempate_data. Extracting chrom ID
-        chromSeq_ID.erase(chromSeq_ID.find_last_not_of(" \n\r\t") + 1);                                   // Trim whitespaces at the end
-        position = end + 1;                                                                               // Move the position to the next line
-        
-        // Get the strand sequence
-        while (position < refSize && refSeqData[position] != '>'){
-            if (!(std::isspace(refSeqData[position]) || refSeqData[position] == '\n' || refSeqData[position] == '\r' || refSeqData[position] == '\t')){
-                chrom_seq += refSeqData[position];
-            }
-            position++;                                                                                   // Move to the next character
-        }
-        success_flag++;
-    }
-
-    if (!success_flag){                                                                                   // Return false if the forward strand cannot be read
-        return 0;
-    }
-
-    return success_flag;                                                                                  // Return 0 if either reached the end or if no sequence found
-} */
-    while (position < refSize){
-        chrom_seq.clear(); // Clear the previously stored value if any
-        chromSeq_ID.clear(); // Clear the previously stored value of sequence ID if any
-        int success_flag = 0; // This will return 0 if no more sequences are left to read
-
-        if (position >= refSize) { // If we've reached the end of the memory-mapped data, return 0.
-            return 0;
-        }
-
-        // Move to the next '>' character, indicating the start of the next chromosome ID
-        while (position < refSize && refSeqData[position] != '>' && refSeqData[position] != '\0') {
-            position++;
-        }
-
-        if (position >= refSize) { // Check again for the end of the data after moving the position
-            return 0;
-        }
-
-        if (refSeqData[position] == '>') { // If the character is '>', it is the start of the chrom ID
-            size_t end = position; // A variable to hold the end position of the chrom ID
-            while (end < refSize && refSeqData[end] != '\n') { // Find the end of the chrom ID line
-                end++;
-            }
-            chromSeq_ID = std::string(&refSeqData[position], end - position); // Extract chrom ID
-            chromSeq_ID.erase(chromSeq_ID.find_last_not_of(" \n\r\t") + 1); // Trim whitespaces at the end
-            position = end + 1; // Move the position to the next line after the header
-
-            // Get the strand sequence, skipping whitespace and invalid characters
-            while (position < refSize && refSeqData[position] != '>') {
-                if (!(std::isspace(refSeqData[position]) || refSeqData[position] == '\n' ||
-                      refSeqData[position] == '\r' || refSeqData[position] == '\t' || refSeqData[position] == '\0')) {
-                    chrom_seq += refSeqData[position]; // Append valid characters to the sequence
-                }
-                position++; // Move to the next character
-            }
-
-            // If the sequence is empty (e.g., consecutive '>' headers), continue to the next sequence
-            if (chrom_seq.empty()) {
-                continue; // Skip to the next loop iteration to process the next chromosome sequence
-            }
-
-            success_flag++; // Successfully processed a chromosome ID and sequence
-        }
-
-        if (success_flag) {
-            return success_flag; // Return if a valid sequence was found
-        }
-    }
-
-    return 0; // Return 0 if no valid sequences are left to read
+    return 0;
 }
 //------------------------------------------------------------------------------------------------------------------------
 
@@ -828,52 +758,37 @@ int readFastaMemoryMap(const char* genomeTemplate_data, size_t templateSize, siz
 // This function will only consider quality scores with identifier '.' in this program. Need modifications if base-specific
 // score to be considered.
 //------------------------------------------------------------------------------------------------------------------------
-void make_quality_distribution(std::ifstream& read_quality_file, std::vector<std::map<unsigned int, unsigned short>>& quality_distribution_vec){
-    quality_distribution_vec.clear();                                                                     // Clear any previously stored values
-    char quality_identifier;                                                                              // Variable to hold the quality identifier character
-    int read_pos;                                                                                         // Variable to store the read position for which the score is accociated
-    
-    while(!read_quality_file.eof()){
-        std::string line;
-        
-        // Process the first line in the line pair corresponding to the quality score 
-        getline(read_quality_file, line);                                                                 // Get the first line from the read_quality_profile file provided
-        if(line.length() == 0) continue;                                                                  // Continue if the line is empty
-		if(line[0] != '.') continue;                                                                      // Process the quality score lines starting with '.' only. These lines are the quality scores that are not specific to a nitrogen base
-        std::istringstream lineString(line);                                                              // Convert the line into a string stream
-        lineString>>quality_identifier;                                                                   // Assign quality identifier from the lineString. Important step to remove the character from the string
-        lineString>>read_pos;                                                                             // Assign read position from the lineString. This is needed to remove the value from the string
-
-        unsigned short score;                                                                             // Individual quality score values from the line string
-        std::vector<unsigned short> quality_score;                                                        // Vector to hold all the quality scores
-        while (lineString >> score){                                                                      // Get each score value from the string stream and assign it to score variable
-            quality_score.push_back(score);                                                               // Populate the quality score vector
+void make_quality_distribution(std::ifstream& input, std::vector<std::map<unsigned int, unsigned short>>& profile){
+    profile.clear();
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty() || line[0] != '.') continue;
+        std::istringstream scores(line);
+        char marker; int position;
+        if (!(scores >> marker >> position) || position != static_cast<int>(profile.size()))
+            throw std::runtime_error("Invalid quality profile position");
+        std::vector<unsigned short> values;
+        int score;
+        while (scores >> score) {
+            if (score < 0 || score >= 80) throw std::runtime_error("Quality score outside [0,79]");
+            values.push_back(static_cast<unsigned short>(score));
         }
-
-        // Process the second line in the line pair corresponding to the cumulative frequency of the score
-        getline(read_quality_file, line);                                                                 // Get the second line from the line pair
-        lineString.clear();                                                                             
-        lineString.str(line);                                                                             // Assign the new line as lineString
-        lineString>>quality_identifier;
-        lineString>>read_pos;
-
-        unsigned long frequency;                                                                          // Individual cumulative frequency value
-        std::vector<unsigned long> cumulative_frequency;                                                  // Vector to hold all the cumulative frequencies
-        while (lineString >> frequency){  
-            cumulative_frequency.push_back(frequency); 
+        if (values.empty() || !std::getline(input, line)) throw std::runtime_error("Missing quality frequencies");
+        std::istringstream frequencies(line);
+        int frequency_position;
+        if (!(frequencies >> marker >> frequency_position) || marker != '.' || frequency_position != position)
+            throw std::runtime_error("Mismatched quality profile frequency row");
+        std::vector<unsigned long long> counts;
+        unsigned long long count;
+        while (frequencies >> count) counts.push_back(count);
+        if (counts.size() != values.size() || counts.empty() || counts.back() == 0 || !std::is_sorted(counts.begin(), counts.end()))
+            throw std::runtime_error("Invalid cumulative quality frequencies");
+        std::map<unsigned int, unsigned short> distribution;
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            const auto key = static_cast<unsigned int>(std::ceil(static_cast<long double>(counts[i])/counts.back()*10000000.0L))+1;
+            distribution.emplace(key, values[i]);
         }
-
-        unsigned long max_cum_freq = cumulative_frequency[cumulative_frequency.size()-1];                 // Total cumulative frequency to be used for normalization later
-        std::map<unsigned int, unsigned short> distribution;                                                
-
-        for(size_t i=0; i<cumulative_frequency.size(); i++){
-            long double normalized_value = static_cast<long double>(cumulative_frequency[i])/max_cum_freq;// Normalize between 0 and 1
-            unsigned int cc = static_cast<unsigned int>(ceil(normalized_value*10000000.0))+1;             // Scale to the range 0-10000000, then add 1 to shift the range to 1-10000001
-            distribution[cc] = quality_score[i];
-        }
-        if(distribution.size()>0){
-            quality_distribution_vec.push_back(distribution);
-        }
+        profile.push_back(std::move(distribution));
     }
 }
 //------------------------------------------------------------------------------------------------------------------------
@@ -982,7 +897,7 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         }    
     }else report_file<<" The read generation modality used                                    : Single-end read generation\n";
     
-    int total_reads = std::round(parameter.get_total_read_coverage()*report_ref_seq_length)/parameter.get_read_length();
+    std::int64_t total_reads = std::llround(parameter.get_total_read_coverage()*report_ref_seq_length/parameter.get_read_length());
     report_file<<" Total number of cells in the sample                                  : "<<parameter.get_num_of_cells_in_sample()<<"\n"
                <<" Number of cells randomly sampled from the sample pool for sequencing : "<<parameter.get_num_of_cells_to_sequence()<<"\n"
                <<" Length of the reads simulated                                        : "<<parameter.get_read_length()<<" bp\n";
@@ -993,12 +908,10 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
                    <<" Bin size used for GC bias calculation                                : "<<parameter.get_GC_binSize()<<"\n";
     }else report_file<<" Is the simulation GC biased                                          : No \n";
     report_file<<" Total number reads generated in the NGS simulation (expected)        : "<<total_reads<<"\n";
-    long reads_actually_generated = std::accumulate(report_readsGenerated_perCell.begin(),report_readsGenerated_perCell.end(),0);
-    if(*parameter.get_sequencing_mode() == "bulk"){
-        report_file<<" The number of reads actually generated                               : "<<reads_actually_generated<<"\n";
-    }
+    std::int64_t reads_actually_generated = std::accumulate(report_readsGenerated_perCell.begin(),report_readsGenerated_perCell.end(),std::int64_t{0});
+    report_file<<" The number of reads actually generated                               : "<<reads_actually_generated<<"\n";
     report_file<<" Average number of reads generated per cell (expected)                : "<<total_reads/parameter.get_num_of_cells_to_sequence()<<"\n"
-               <<" Total read coverage obtained                                         : "<<parameter.get_total_read_coverage()<<"\n"
+               <<" Total read coverage requested                                        : "<<parameter.get_total_read_coverage()<<"\n"
                <<" The mean read coverage per cell                                      : "<<parameter.get_total_read_coverage()/parameter.get_num_of_cells_to_sequence()<<"\n";
     if(*parameter.get_coverage_distribution() == "mda"){
         report_file<<" The wholge-genome amplification coverage profile used                : Multiple Displacement Amplification (MDA)\n";
@@ -1044,14 +957,14 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         report_file<<"\n------------------------------------------------------------------------------------------------------------\n"
                    <<"|    Name of the cell sequenced                   |    Percentage read contribution of the cell            |\n"
                    <<"------------------------------------------------------------------------------------------------------------\n";
-        std::map<std::string, int> read_contribution;
+        std::map<std::string, std::int64_t> read_contribution;
         for (size_t i = 0; i < report_cells_sequenced.size(); i++){
             read_contribution[report_cells_sequenced[i]] += report_readsGenerated_perCell[i];
         }
         for (const auto& entry : read_contribution){
             std::string cell_name = entry.first;
             size_t cell_name_size = cell_name.size();
-            double percent_read = (entry.second/static_cast<double>(reads_actually_generated))*100;
+            double percent_read = reads_actually_generated ? (entry.second/static_cast<double>(reads_actually_generated))*100 : 0;
             std::stringstream ss;
             ss << std::fixed << std::setprecision(2) << percent_read;
             std::string truncated_percentRead = ss.str();

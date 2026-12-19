@@ -59,24 +59,24 @@ class NGSParameters{
     double r2_delError_rate;                                                     // Deletion error rate in read 2 
     std::string fastq_filename_prefix;                                           // String to hold the user-specified fastq output filename prefix
     bool is_summary_report{false};                                               // True if user wishes to generate a summary report at the end of the run
-    double structural_variation_frequency;                                       // Mean number of structural-variant events generated per mutated cell
+    double structural_variation_frequency{0.0};                                       // Mean number of structural-variant events generated per mutated cell
     double indel_frequency{0.0};                                                  // Independent mean number of short-indel events generated per mutated cell
-    double proportion_long_deletions;
-    double proportion_balanced_inversions;
-    double proportion_balanced_translocations;
+    double proportion_long_deletions{0.0};
+    double proportion_balanced_inversions{0.0};
+    double proportion_balanced_translocations{0.0};
     double proportion_delins{0.0};                                               // Fraction of structural variants generated as deletion-insertion composites
-    int min_long_deletion_length;
-    int max_long_deletion_length;
-    int min_balanced_inversion_length;
-    int max_balanced_inversion_length;
-    int min_balanced_translocation_length;
-    int max_balanced_translocation_length;
+    int min_long_deletion_length{1000};
+    int max_long_deletion_length{10000};
+    int min_balanced_inversion_length{50};
+    int max_balanced_inversion_length{10000};
+    int min_balanced_translocation_length{5000};
+    int max_balanced_translocation_length{100000};
     int min_delins_length{100};
     int max_delins_length{1000};
-    int min_indel_length;
-    int max_indel_length;
-    int number_of_cells_to_mutate;
-    int number_chromo;
+    int min_indel_length{1};
+    int max_indel_length{99};
+    int number_of_cells_to_mutate{0};
+    int number_chromo{0};
     std::string input_mutations_path;
 
 public:

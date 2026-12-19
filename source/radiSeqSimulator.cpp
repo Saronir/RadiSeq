@@ -21,7 +21,7 @@
 #include "summary_report.h"
 
 
-int main(int argc, char* argv[]){
+int main(int argc, char* argv[]) try {
     
     auto start_time = std::chrono::high_resolution_clock::now();                                                // Get the starting time of the run (for run time calculation)                                                                                       // Getting the starting time of the program
 
@@ -110,7 +110,8 @@ int main(int argc, char* argv[]){
     const std::string beginMutationRun = oss1.str();
     clearFile(mutationFile);
     report_mutations(mutationFile, beginMutationRun);
-    if(parameters.get_structural_variation_frequency()>0.0){
+    const bool mutations_enabled = parameters.get_structural_variation_frequency() > 0.0 || parameters.get_indel_frequency() > 0.0;
+    if(mutations_enabled){
         std::cout<<"\n ----- Adding mutations to cells according to parameters -----"<<std::endl;
         for(int i=0; i<parameters.get_number_of_cells_to_mutate(); i++){
             //std::cout<<"\nCell: "<< i+1 <<std::endl;
@@ -213,7 +214,7 @@ int main(int argc, char* argv[]){
             }
         }
         //for mutation mode we just read a different parameter
-        else if (cell_id <= parameters.get_number_of_cells_to_mutate()){                                        // If the ID corresponds to a damaged cell, then
+        else if (mutations_enabled && cell_id <= parameters.get_number_of_cells_to_mutate()){                                        // If the ID corresponds to a damaged cell, then
             std::string mutated_fasta_filename = "Mutated_cell_" + std::to_string(cell_id) + ".fa";
             if (std::find(cellGenomes_to_be_sequenced.begin(), cellGenomes_to_be_sequenced.end(), mutated_fasta_filename) != cellGenomes_to_be_sequenced.end()){
                 continue;                                                                                       // Check if the filename is already in the vector. If yes, continue and pick another cell ID
@@ -253,4 +254,7 @@ int main(int argc, char* argv[]){
 
     // Remove the temporary directory (temp) that stores the fasta file once processing is done
     remove_directory(tempFolderPath); 
+} catch (const std::exception& error) {
+    std::cerr << "\nERROR: " << error.what() << '\n';
+    return EXIT_FAILURE;
 }
