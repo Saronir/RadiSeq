@@ -4,9 +4,28 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <cstddef>
+
+struct SequencingPipelineConfig {
+    std::size_t fragments_per_job = 4096, segment_queue_capacity = 2;
+    std::size_t segment_memory_budget_mib = 512;
+    std::size_t work_queue_capacity = 0, output_queue_capacity = 0, max_inflight_blocks = 0;
+    int gzip_compression_level = 3, max_attempts_per_fragment = 10000;
+    bool preserve_block_order = true;
+    bool mutation_edit_maps = true;
+    bool sdd_edit_maps = true;
+    int total_thread_budget = 0; // 0 preserves legacy ART worker count
+
+    double maximum_fraction_failed_fragments = 0.0;
+};
 
 
 class NGSParameters{
+    SequencingPipelineConfig pipeline_config;
+public:
+    const SequencingPipelineConfig& get_pipeline_config() const { return pipeline_config; }
+    int get_phase_thread_budget() {return pipeline_config.total_thread_budget ? pipeline_config.total_thread_budget : get_number_of_threads();}
+private:
     std::string default_parameter_file;                                          // Object holding defualt parameter file path w.r.t the dataFolderPath
     std::string default_parameter_file_name;                                     // Object holding defualt parameter file name. Hard-coded value
     std::string dataFolderPath;                                                  // Variable to hold the path to the folder containing all the required data files
@@ -59,21 +78,24 @@ class NGSParameters{
     double r2_delError_rate;                                                     // Deletion error rate in read 2 
     std::string fastq_filename_prefix;                                           // String to hold the user-specified fastq output filename prefix
     bool is_summary_report{false};                                               // True if user wishes to generate a summary report at the end of the run
-    double structural_variation_frequency;                                       // Frequency of mutations for inserting mutations directly into a genome
-    double proportion_long_deletions;
-    double proportion_balanced_inversions;
-    double proportion_balanced_translocations;
-    double proportion_indels;
-    int min_long_deletion_length;
-    int max_long_deletion_length;
-    int min_balanced_inversion_length;
-    int max_balanced_inversion_length;
-    int min_balanced_translocation_length;
-    int max_balanced_translocation_length;
-    int min_indel_length;
-    int max_indel_length;
-    int number_of_cells_to_mutate;
-    int number_chromo;
+    double structural_variation_frequency{0.0};                                       // Mean number of structural-variant events generated per mutated cell
+    double indel_frequency{0.0};                                                  // Independent mean number of short-indel events generated per mutated cell
+    double proportion_long_deletions{0.0};
+    double proportion_balanced_inversions{0.0};
+    double proportion_balanced_translocations{0.0};
+    double proportion_delins{0.0};                                               // Fraction of structural variants generated as deletion-insertion composites
+    int min_long_deletion_length{1000};
+    int max_long_deletion_length{10000};
+    int min_balanced_inversion_length{50};
+    int max_balanced_inversion_length{10000};
+    int min_balanced_translocation_length{5000};
+    int max_balanced_translocation_length{100000};
+    int min_delins_length{100};
+    int max_delins_length{1000};
+    int min_indel_length{1};
+    int max_indel_length{99};
+    int number_of_cells_to_mutate{0};
+    int number_chromo{0};
     std::string input_mutations_path;
 
 public:
@@ -218,6 +240,9 @@ public:
     void set_structural_variation_frequency(std::string*, std::string*);
     double get_structural_variation_frequency();
 
+    void set_indel_frequency(std::string*, std::string*);
+    double get_indel_frequency();
+
     void set_proportion_long_deletions(std::string*);
     double get_proportion_long_deletions();
 
@@ -227,8 +252,8 @@ public:
     void set_proportion_balanced_translocations(std::string*);
     double get_proportion_balanced_translocations();
 
-    void set_proportion_indels(std::string*);
-    double get_proportion_indels();
+    void set_proportion_delins(std::string*);
+    double get_proportion_delins();
 
     void set_min_long_deletion_length(std::string*);
     int get_min_long_deletion_length();
@@ -238,6 +263,9 @@ public:
 
     void set_min_balanced_translocation_length(std::string*);
     int get_min_balanced_translocation_length();
+
+    void set_min_delins_length(std::string*);
+    int get_min_delins_length();
 
     void set_min_indel_length(std::string*);
     int get_min_indel_length();
@@ -250,6 +278,9 @@ public:
 
     void set_max_balanced_translocation_length(std::string*);
     int get_max_balanced_translocation_length();
+
+    void set_max_delins_length(std::string*);
+    int get_max_delins_length();
 
     void set_max_indel_length(std::string*);
     int get_max_indel_length();

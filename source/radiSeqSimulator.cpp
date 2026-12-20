@@ -8,8 +8,10 @@
 #include <cstdlib>
 #include <sys/mman.h>
 #include <chrono>
-#include <omp.h>
+#include "thread_pool.h"
 #include <sstream>
+#include <limits>
+#include <filesystem>
 
 #include "support_functions.h"
 #include "fileio.h"
@@ -17,11 +19,12 @@
 #include "sddfile_handler.h"
 #include "random_generator.h"
 #include "fastafile_handler.h"
+#include "mutationfile_handler.h"
 #include "sequencing.h"
 #include "summary_report.h"
 
 
-int main(int argc, char* argv[]){
+int main(int argc, char* argv[]) try {
     
     auto start_time = std::chrono::high_resolution_clock::now();                                                // Get the starting time of the run (for run time calculation)                                                                                       // Getting the starting time of the program
 
@@ -47,6 +50,10 @@ int main(int argc, char* argv[]){
     std::cout<<"\n ----- Initiating parameter file processing ----- "<<std::endl;
     parameters.process_parameterFile(&user_parameter_file, parameters, &dataFolderPath);                        // Set sequencing parameters using user-specified parameter file. Undefined parameters will default
     std::cout<<"\n Successfully completed the parameter file processing \n";
+    const int nThreads_User=parameters.get_phase_thread_budget();
+    radiseq::ThreadPool pool(radiseq::pool_workers(parameters.get_number_of_threads(),
+                                                   parameters.get_pipeline_config().total_thread_budget));
+    std::cout<<"Unified native worker pool: workers="<<pool.size()<<" coordinator=1\n";
     GCBias::set_GCbias_slope(parameters.get_degree_of_GC_bias());                                               // Set the GC Bias slope from parameters for later. Slope of zero for no bias.
     GCBias::set_GCbias_binSize(parameters.get_GC_binSize());                                                    // Set the GC fraction calculating bin size.
 
@@ -64,18 +71,47 @@ int main(int argc, char* argv[]){
     std::string tempFolderPath = output_directory + "/temp";                                                    // Create a path for the temporary folder
     mkdir(tempFolderPath.c_str(), 0700);                                                                        // Create a temp directory for individual fasta files for damaged cells
     
+    const bool replay = !parameters.get_input_mutations_path()->empty();
+    if (replay && !check_mutation_file(*parameters.get_input_mutations_path()))
+        throw std::runtime_error("Invalid input_mutations_path: "+*parameters.get_input_mutations_path());
+    if (replay && parameters.get_number_of_cells_to_mutate()!=1)
+        throw std::runtime_error("Mutation JSON replay requires number_of_cells_to_mutate = 1 (one saved cell per JSON)");
+    const bool mutations_enabled = replay || parameters.get_structural_variation_frequency() > 0.0 || parameters.get_indel_frequency() > 0.0;
+
     std::cout<<"\n Constructing an un-damaged cell model"<<std::endl;
     // Generating an undamaged cell genome template. This is used later to create damaged cell genomes. 
     long ref_genomeFile_size = fileSize_bytes(*parameters.get_reference_genome());                              // Find the size of the reference sequence file
     std::string genomeTemplatePath = tempFolderPath+"/Undamaged_cell.fa";                                       // Name of the undamaged fasta file template
-    size_t templateSize = static_cast<size_t>(ref_genomeFile_size*4);                                           // The size of an Undamaged file is estimated to be 4 times the size of the reference sequence file
+    if (ref_genomeFile_size<=0 || ref_genomeFile_size>std::numeric_limits<long>::max()/4)
+        throw std::runtime_error("Invalid reference FASTA size");
+    size_t templateSize = static_cast<size_t>(ref_genomeFile_size)*4;
+    StorageEstimate template_storage;
+    template_storage.required_scratch=static_cast<long long>(templateSize);
+    checkStorageSize(output_directory,template_storage,"reference template");
     char* genomeTemplate_data = createMemoryMappedFile(genomeTemplatePath,templateSize);                        // Generate a memory-map placeholder to store the memory map of the undamaged fasta file as it gets created later
+    // The immutable reference outlives all cell maps and sequencing tasks.
+    struct TemplateOwner {
+        char* data; std::size_t size;
+        ~TemplateOwner(){munmap(data,size);}
+    } template_owner{genomeTemplate_data,templateSize};
     // Build the UndamagedGenomeTemplate file and the memory map
     std::vector<double> ref_chrm_weights;                                                                       // Vector to store the weights of each chromosomes scaled according to its length
     double average_GC_content;                                                                                  // Variable to hold the average GC content of the reference genome. It is (num of G+C)/(ref_seq_length)   
     long ref_seq_length = buildUndamagedGenomeTemplate_MM(genomeTemplate_data, templateSize, SDDdata.get_num_chrom(), SDDdata.get_chrom_mapping(), parameters.get_reference_genome(), ref_chrm_weights, &average_GC_content, parameters.get_GC_binSize());
-    long one_fasta_size = fileSize_bytes(tempFolderPath+"/Undamaged_cell.fa");                                  // Calculate the size of the undamaged cell fasta file. This will be the size of every fasta file
-    checkStorageSize(parameters, SDDdata, one_fasta_size);                                                      // Check if there is enough storage space to run this program with the given parameters
+    if (ref_seq_length<=0) throw std::runtime_error("Empty reference genome");
+    if(mprotect(genomeTemplate_data,templateSize,PROT_READ)!=0)
+        throw std::runtime_error("Could not protect immutable genome template");
+    radiseq::GenomeRegistry genomes;
+    const auto& reference=genomes.emplace("Undamaged_cell.fa",
+        radiseq::index_reference_template(genomeTemplate_data,templateSize)).first->second;
+    const bool edit_maps=parameters.get_pipeline_config().mutation_edit_maps;
+    const bool is_bulk = *parameters.get_sequencing_mode()=="bulk";
+    const auto nominal_reads=estimateReadCount(parameters.get_total_read_coverage(),
+        ref_seq_length,parameters.get_read_length(),parameters.get_paired_end_sequencing(),
+        is_bulk,static_cast<std::size_t>(SDDdata.get_num_chrom())*2ULL*parameters.get_num_of_cells_to_sequence());
+    checkStorageSize(output_directory,estimateStorage(templateSize,parameters.get_pipeline_config().sdd_edit_maps ? 0 : SDDdata.get_num_of_damagedCells_toBuild(),
+        mutations_enabled && !edit_maps ? parameters.get_number_of_cells_to_mutate() : 0,nominal_reads,
+        parameters.get_read_length()),"remaining genomes and reads");
     // Make sure the difference between the reference genome length and the MC model length is within the required limit
     double percent_diff_seq_length = ((std::abs(SDDdata.get_sdd_genome_length()-ref_seq_length))/ref_seq_length)*100;
     if(*parameters.get_sequencer() != "test"){                                                                  // For all scenarios other than the test run,
@@ -103,6 +139,8 @@ int main(int argc, char* argv[]){
     */
     std::vector<std::string>& sdd_paths = parameters.get_sddfile_path();                          
     std::vector<std::vector<double>> line_weights_in_cell_files{static_cast<size_t>(SDDdata.get_num_of_exposures())};// Vector to store the vector that contains the weights of each line in the cell's fasta file. Weighted according to the segment length
+    if (parameters.get_number_of_cells_to_mutate()>parameters.get_num_of_cells_in_sample())
+        throw std::runtime_error("number_of_cells_to_mutate exceeds number_of_cells_in_sample");
     std::vector<std::vector<double>> line_weights_in_cell_filesX{static_cast<size_t>(parameters.get_number_of_cells_to_mutate())};
     const std::string mutationFile = *parameters.get_output_directory()+"/mutations.txt";
     std::ostringstream oss1;
@@ -110,12 +148,18 @@ int main(int argc, char* argv[]){
     const std::string beginMutationRun = oss1.str();
     clearFile(mutationFile);
     report_mutations(mutationFile, beginMutationRun);
-    if(parameters.get_structural_variation_frequency()>0.0){
+    if(mutations_enabled){
         std::cout<<"\n ----- Adding mutations to cells according to parameters -----"<<std::endl;
         for(int i=0; i<parameters.get_number_of_cells_to_mutate(); i++){
             //std::cout<<"\nCell: "<< i+1 <<std::endl;
             std::string fastaFileNameX = "/Mutated_cell_" + std::to_string(i+1) + ".fa";
-            line_weights_in_cell_filesX[i] = buildMutatedCellGenome_from_MM(tempFolderPath, fastaFileNameX, mutationFile, genomeTemplate_data, templateSize, ref_seq_length, parameters);
+            auto* records=edit_maps ? &genomes[fastaFileNameX.substr(1)] : nullptr;
+            line_weights_in_cell_filesX[i] = buildMutatedCellGenome_from_MM(tempFolderPath, fastaFileNameX, mutationFile, reference, ref_seq_length, parameters,records);
+            if(records) {
+                std::size_t pieces=0,bases=0;
+                for(const auto& record:*records) {pieces+=record.sequence.piece_count();bases+=record.sequence.size();}
+                std::cout<<"Mutation edit map: "<<fastaFileNameX.substr(1)<<" records="<<records->size()<<" pieces="<<pieces<<" logical_bases="<<bases<<'\n';
+            }
         }
     }
     // std::cout<<"check1"<<std::endl;
@@ -131,70 +175,49 @@ int main(int argc, char* argv[]){
     //std::vector<std::string>& sdd_paths = parameters.get_sddfile_path();                          
     //std::vector<std::vector<double>> line_weights_in_cell_files{static_cast<size_t>(SDDdata.get_num_of_exposures())};// Vector to store the vector that contains the weights of each line in the cell's fasta file. Weighted according to the segment length
 
-    int nThreads_User = parameters.get_number_of_threads();                                                         // Variable holding the number of threads the user requesting for parallel processing
-    omp_set_nested(1);                                                                                              // Enable nested parallelism 
-    omp_set_num_threads(nThreads_User);                                                                             // Set the number of threads available for OMP as the number user requested
-        
-    if(0<SDDdata.get_num_of_damagedCells_toBuild()){                                                                // Attempt building damaged cells only if we need to build atleast one damaged cell
-        std::cout<<"\n ----- Building damaged genomes of the irradiated cells ----- "<<std::endl;  
-        int threadGroups{nThreads_User};                                                                            // Variable to hold the number of thread groups we want to create
-        int threadPerGroup{1};                                                                                      // Variable to hold the number of equal threads per each group
-        int xtraThreads{0};
-        if(SDDdata.get_num_of_damagedCells_toBuild()<nThreads_User){                                                // Check if there are more threads asked than the number of damaged cells that we wish to build
-            threadGroups = SDDdata.get_num_of_damagedCells_toBuild();
-            threadPerGroup = nThreads_User/threadGroups;
-            xtraThreads = nThreads_User-(threadGroups*threadPerGroup);                                              // Determine how many threads would be xtra if I were to use only threadPerGroup threads within each group
-        }
-        #pragma omp parallel num_threads(threadGroups)                                                              // Start parallel region with groups of threads
-        {
-            #pragma omp single                                                                                      // Following block should only be processed once
-            {
-                int nGroupthreads = omp_get_num_threads();                                                          // Get the number of thread groups OMP actually created
-                SDDdata.init_set_data_holders(nGroupthreads);                                                       // Resize and initiate all the data holder that store group-wise data
+    // Flat cell tasks: one run-wide pool, no nested teams or worker waits.
+    const auto damaged=static_cast<std::size_t>(SDDdata.get_num_of_damagedCells_toBuild());
+    if(damaged) {
+        std::cout<<"\n ----- Building damaged genomes of the irradiated cells ----- \n";
+        const auto lanes=std::max<std::size_t>(1,std::min<std::size_t>(pool.size(),nThreads_User));
+        const bool sdd_maps=parameters.get_pipeline_config().sdd_edit_maps;
+        const bool adjust=parameters.get_adjust_damages_with_actual_dose();
+        const std::uint32_t seed=parameters.get_random_seed()?parameters.get_random_seed():(adjust?std::random_device{}():0);
+        for(std::size_t first=0;first<damaged;) {
+            const auto count=std::min(lanes,damaged-first);
+            // Wait on every submitted task even if submission, parsing or
+            // publication throws; reference and input data must remain alive.
+            struct Batch {
+                std::vector<std::future<radiseq::SddGenome>> jobs;
+                ~Batch(){for(auto& job:jobs) if(job.valid()) job.wait();}
+            } batch;
+            batch.jobs.reserve(count);
+            for(std::size_t j=0;j<count;++j) batch.jobs.emplace_back(pool.submit([&,cell=first+j]{
+                auto damage=SDDdata.read_exposure(sdd_paths,cell,adjust,seed);
+                auto result=radiseq::build_sdd_edit_map(reference,damage);
+                if(!sdd_maps) radiseq::write_genome_fasta(tempFolderPath+"/Damaged_cell_"+std::to_string(cell+1)+".fa",result.records);
+                return result;
+            }));
+            // Publish in cell-index order; each task only reads shared reference.
+            for(std::size_t j=0;j<count;++j) {
+                auto result=batch.jobs[j].get();
+                const auto cell=first+j;
+                const auto name="Damaged_cell_"+std::to_string(cell+1)+".fa";
+                std::size_t bases=0,pieces=0;
+                for(const auto& record:result.records) {bases+=record.sequence.size();pieces+=record.sequence.piece_count();}
+                std::cout<<"SDD edit map: "<<name<<" records="<<result.records.size()<<" pieces="<<pieces
+                         <<" logical_bases="<<bases<<" ignored_sites="<<result.ignored_sites<<'\n';
+                if(result.ignored_sites)
+                    std::cerr<<"WARNING: "<<result.ignored_sites<<" SDD sites outside corresponding reference chromosome ignored\n";
+                line_weights_in_cell_files[cell]=std::move(result.weights);
+                if(sdd_maps) genomes.emplace(name,std::move(result.records));
+                std::cout<<"\n Built damage genomes of "<<cell+1<<" cells \n";
             }
-            #pragma omp barrier                                                                                     // Wait here till all thread groups reach this point
-            #pragma omp for                                                                                         // Split the thread group over the for loop
-            for(int i=0; i<SDDdata.get_num_of_damagedCells_toBuild(); i++){                                         // Iterate over each exposure (cell) data, for the cells that we want to build
-                int workerThreads = threadPerGroup;
-                if(i<xtraThreads){workerThreads+=1;}                                                                // Distribute extra threads to the groups
-                int groupTID = omp_get_thread_num();
-                std::vector<std::string> lineStack;                                                                 // Temporary vector to hold the SDD line data for each exposure only
-                int sddCounter = 0;                                                                                 // Temporary variable to count the SDD files parsed
-                #pragma omp parallel num_threads(workerThreads) shared(lineStack,sddCounter)
-                {
-                    int j = 0;
-                    while(j<SDDdata.get_num_of_SDDs()){                                                             // Iterate through every SDD file (damage files for a cell) given for the same exposure (cell)
-                        readSDDfileData(&sdd_paths[j], SDDdata, j, i,lineStack, groupTID);                          // Read SDD data fields and get damages in each exposure
-                        #pragma omp barrier                                                                         // Make
-                        #pragma omp single
-                        {   SDDdata.merge_workerThread_vectors(groupTID);
-                            SDDdata.adjust_damages_data(i,j,parameters.get_adjust_damages_with_actual_dose(),groupTID);  // Adjust the number of damages if needed and store damage to a permanent vector
-                            SDDdata.reset_temporary_damage_vecs(groupTID);                                               // Reset the temporary nested vectors used to hold the damage values before the next SDD file of the same cell
-                            sddCounter++;                                                                                // Increment the SDD counter to indicate the number of files parsed
-                        }
-                        #pragma omp barrier
-                        j = sddCounter;                                                                             // Update the local flag so that all the threads get the updated value
-                    }
-                }
-                //SDDdata.find_DNA_breakPoints(parameters.get_dsb_threshold());
-                //-------------- Stage 3: Generating damaged cell genomes -----------------//
-                //std::string fastaFileNameX = "/Mutated_cell_" + std::to_string(i+1) + ".fa";
-                std::string fastaFileName = "/Damaged_cell_" + std::to_string(i+1) + ".fa";
-                //line_weights_in_cell_filesX[i] = buildMutatedCellGenome_from_MM(SDDdata, tempFolderPath, fastaFileName, genomeTemplate_data, templateSize, ref_seq_length, parameters);
-                line_weights_in_cell_files[i] = buildDamagedCellGenome_from_MM(SDDdata, tempFolderPath, fastaFileName, genomeTemplate_data, templateSize, ref_seq_length, groupTID);
-                #pragma omp critical
-                {
-                    std::cout<<"\n Built damage genomes of "<<std::to_string(i+1)<<" cells "<<std::endl; 
-                }
-                SDDdata.reset_permanent_damage_vecs(groupTID);                                                      // Reset all the bigger permanent damage vectors including DNAbreakpoints before processing the next cell
-            }
+            first+=count;
         }
-        std::cout<<"\n Building of all the damaged cell genomes is now complete "<<std::endl;
-    }else{
-        std::cerr<<"\n WARNING: The SDD files provided have invalid (empty) damage data.\n Data from these files will be ignored\n"; 
-    }
-    munmap(genomeTemplate_data, templateSize);                                                                  // Unmap the memory-map to avoid memory leaks after use
-    
+        std::cout<<"\n Building of all the damaged cell genomes is now complete \n";
+    } else std::cerr<<"\n WARNING: The SDD files provided have invalid (empty) damage data.\n";
+    // Template owner stays alive through all ART tasks.
     //-------------- Stage 4: Integrating ART pipeline -----------------//
     
     // Randomly sample 'num_of_cells_to_sequence' from 'num_of_cells_in_sample'. First generate a random number in the range of number of cells in sample. If that number is less than the number of damaged cells, then add the 
@@ -213,7 +236,7 @@ int main(int argc, char* argv[]){
             }
         }
         //for mutation mode we just read a different parameter
-        else if (cell_id <= parameters.get_number_of_cells_to_mutate()){                                        // If the ID corresponds to a damaged cell, then
+        else if (mutations_enabled && cell_id <= parameters.get_number_of_cells_to_mutate()){                                        // If the ID corresponds to a damaged cell, then
             std::string mutated_fasta_filename = "Mutated_cell_" + std::to_string(cell_id) + ".fa";
             if (std::find(cellGenomes_to_be_sequenced.begin(), cellGenomes_to_be_sequenced.end(), mutated_fasta_filename) != cellGenomes_to_be_sequenced.end()){
                 continue;                                                                                       // Check if the filename is already in the vector. If yes, continue and pick another cell ID
@@ -228,14 +251,36 @@ int main(int argc, char* argv[]){
         }
     }
     
+    // The generated FASTAs now exist; do not count their space again.
+    // For single-cell, use exact reference bases and generated FASTA logical
+    // sizes (including headers/padding) as an upper estimate for altered cells.
+    long double read_target=nominal_reads;
+    if (!is_bulk) {
+        long double bytes=0;
+        std::size_t records=0;
+        for (std::size_t i=0;i<cellGenomes_to_be_sequenced.size();++i) {
+            if (cellGenomes_to_be_sequenced[i]=="Undamaged_cell.fa") bytes+=2.0L*ref_seq_length;
+            else if(const auto it=genomes.find(cellGenomes_to_be_sequenced[i]);it!=genomes.end()) {
+                for(const auto& record:it->second) bytes+=record.sequence.size();
+            }
+            else bytes+=std::filesystem::file_size(std::filesystem::path(tempFolderPath)/cellGenomes_to_be_sequenced[i]);
+            records+=line_weights_in_cell_to_seq[i].size()/2;
+        }
+        read_target=estimateReadCount(parameters.get_total_read_coverage()*0.5/
+            parameters.get_num_of_cells_to_sequence(),bytes,parameters.get_read_length(),
+            parameters.get_paired_end_sequencing(),false,records);
+    }
+    checkStorageSize(output_directory,estimateStorage(0,0,0,read_target,parameters.get_read_length()),
+        "FASTQ output only");
+
     // Perfrom single-cell or bulk-cell sequencing as required
     if (*parameters.get_sequencing_mode() == "single"){
         std::cout<<"\n ----- Initiating Single-cell sequencing of "<<parameters.get_num_of_cells_to_sequence()<<" cells -----"<<std::endl;
-        single_cell_sequencing(parameters, cellGenomes_to_be_sequenced);
+        single_cell_sequencing(parameters, cellGenomes_to_be_sequenced,&genomes,&pool);
         std::cout<<"\n Single-cell sequencing of cells are now complete. You can find the sequenced FASTQ files in the output folder: "<<output_directory<<"\n";
     }else{                                                                                                      // If not single, then the other option is only bulk
         std::cout<<"\n ----- Initiating Bulk-cell sequencing of "<<parameters.get_num_of_cells_to_sequence()<<" cells -----"<<std::endl;
-        bulk_cell_sequencing(parameters, cellGenomes_to_be_sequenced, line_weights_in_cell_to_seq, ref_seq_length);
+        bulk_cell_sequencing(parameters, cellGenomes_to_be_sequenced, line_weights_in_cell_to_seq, ref_seq_length,&genomes,&pool);
         std::cout<<"\n Bulk-cell sequencing of cells are now complete. You can find the sequenced FASTQ files in the output folder: \""<<output_directory<<"\"\n\n";
     }
     
@@ -253,4 +298,7 @@ int main(int argc, char* argv[]){
 
     // Remove the temporary directory (temp) that stores the fasta file once processing is done
     remove_directory(tempFolderPath); 
+} catch (const std::exception& error) {
+    std::cerr << "\nERROR: " << error.what() << '\n';
+    return EXIT_FAILURE;
 }

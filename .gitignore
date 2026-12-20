@@ -3,3 +3,11 @@
 radiSeqData/Human_reference_genome.fa
 objects/
 radiSeq
+
+# Local build products and integration results
+/RadiSeq
+/RadiSeqProfiler
+/objects-native/
+/integration-results/
+__pycache__/
+*.pyc

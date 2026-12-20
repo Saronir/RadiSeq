@@ -95,46 +95,23 @@ output_FASTQ_filename_prefix                = CELL                    # Prefix f
 
 make_summary_report                         = True                    # "True" if user wishes to generate a summary report file at the end of run
 
-#begin Lexa's additions for inserting mutations into cells directly
+# Queue engine controls (override in your own parameter file)
+fragments_per_job = 4096
+segment_queue_capacity = 2
+segment_memory_budget_mib = 512          # owned segment payload limit, 0 = unlimited
+work_queue_capacity = 0                  # 0 = twice worker count, at least 2
+output_queue_capacity = 0                # 0 = twice worker count, at least 2
+max_inflight_blocks = 0                  # 0 = twice worker count; also bounds reorder buffer
+gzip_compression_level = 3               # 0..9
+preserve_block_order = true              # false permits completion-order writes
+max_attempts_per_fragment = 10000
+maximum_fraction_failed_fragments = 0.0  # strict by default; per cell, [0,1)
+input_mutations_path = none              # use a real JSON path for replay of one mutated cell
 
-input_mutations_path                       = mutations.json                # Path to the optional mutation file
+# 0 retains number_of_threads as the ART worker count; positive caps active phase threads.
+total_thread_budget = 0
+# true stores mutated chromosomes as immutable reference slices and inserted literals.
+mutation_edit_maps = true
 
-structural_variation_frequency              = 10.00                    # Positive double representing the frequency of structural variations. Set to 0 to disable the feature by default.
-
-number_of_cells_to_mutate                   = 10                      # Specify number of cells in sample to mutate.
-
-number_chromo				     = 50			# Default number of chromosomes per cell.
-
-proportion_balanced_inversions              = 0.0                    #0.50 Fraction of mutations that are balanced inversions. Expects a double between 0 and 1.
-
-min_balanced_inversion_length		     = 50		      # Minimum number of base pairs a balanced inversion can be.
-
-max_balanced_inversion_length               = 10000		      # Maximum number of base pairs a balanced inversion can be.
-
-proportion_balanced_translocations          = 0.0                    #0.20 Fraction of mutations that are balanced translocations. Expects a double between 0 and 1.
-
-#min_balanced_translocation_length_a         = 5000                  # Minimum length from end of chromosome 'a' that a balanced translocation can be.
-
-#min_balanced_translocation_length_b         = 5000                  # Minimum length from end of chromosome 'b' that a balanced translocation can be.
-
-#max_balanced_translocation_length_a         = 1000000                  # Minimum length from end of chromosome 'a' that a balanced translocation can be.
-
-#max_balanced_translocation_length_b         = 1000000                  # Minimum length from end of chromosome 'b' that a balanced translocation can be.
-
-#translocation_pairing_distribution_path     = ""                       # Default path for translocation pairing function.
-
-min_balanced_translocation_length	     = 5000                    # Minimum length a balanced translocation can be
-
-max_balanced_translocation_length	     = 100000                    # Maximum length a balanced translocation can be 
-
-proportion_long_deletions                   = 0.0                    #0.2 Fraction of mutations that are long deletions. Expects a double between 0 and 1.
-
-min_long_deletion_length                    = 1000                      # Minimum length of a long deletion. Integer number of base pairs. 50 or 1000?
-
-max_long_deletion_length                    = 10000                   # Maximum length of a long deletion. Integer number of base pairs.
-
-proportion_indels                           = 1.00                    #0.1 Fraction of mutations that are insertion-deletions. Expects a double between 0 and 1.
-
-min_indel_length                            = 1                       # Minimum length of an indel. Integer number of base pairs.
-
-max_indel_length                            = 49                      # Maximum length of an indel. Integer number of base pairs.
+# SDD damaged genomes use reference-backed edit maps; false writes equivalent FASTAs.
+sdd_edit_maps = true

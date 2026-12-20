@@ -1,70 +1,39 @@
-CPP = g++
-# Specifies the C++ compiler
+# Native C++17 build. Keep the original profiler target alongside RadiSeq.
+# CXX, CXXFLAGS and OBJDIR can be overridden for local development.
+OBJDIR ?= objects
+include Makefile.native
 
-INC_DIR = include
-SRC_DIR = source
-OBJ_DIR = objects
-# Directory where header files (.h) are stored
-# Directory where source files (.cpp) are stored
-# Destination directory to store object files (.o)
+.PHONY: test clean-profiler
+all: RadiSeqProfiler
 
+RadiSeqProfiler: $(OBJDIR)/radiSeqProfiler.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(OBJDIR)/radiSeqProfiler.o: radiSeqProfiler/radiSeqProfiler.cpp
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+-include $(OBJDIR)/radiSeqProfiler.d
 
-# CFLAGS are compiler flags.
-# -c Compile one souce code at a time and link them only after all objext files are generated
-# -Wall Enable "warning all" 
-# -O3 Obtimize compilation to the 3rd degree (highest level)
-# -g Include debugging information
-# -std=c++1z or c++17 C++ language standard should be C++17 or above in clang or gcc respectively
-# -fopenmp Use openmp library for parallelization
-# -I$(INC_DIR) Include files from INC_DIR when compiling
+LIBOBJECTS := $(filter-out $(OBJDIR)/radiSeqSimulator.o,$(OBJECTS))
+# The Python smoke driver expects objects/sequencing_smoke.
+objects/sequencing_smoke: tests/sequencing_smoke.cpp $(LIBOBJECTS)
+	@mkdir -p objects
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF objects/sequencing_smoke.d $< $(LIBOBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
+objects/genome_edit_map_test: tests/genome_edit_map_test.cpp
+	@mkdir -p objects
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF objects/genome_edit_map_test.d $< $(LDFLAGS) $(LDLIBS) -o $@
+objects/sdd_edit_map_test: tests/sdd_edit_map_test.cpp $(LIBOBJECTS)
+	@mkdir -p objects
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF objects/sdd_edit_map_test.d $< $(LIBOBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
+-include objects/sequencing_smoke.d objects/genome_edit_map_test.d objects/sdd_edit_map_test.d
 
-# Determine the C++17 standard flag based on the compiler
-COMPILER := $(shell $(CPP) -dM -E - < /dev/null | grep __clang__)
-ifneq ($(COMPILER),)
-    CXXFLAGS = -c -Wall -O3 -g -std=c++1z -fopenmp -I$(INC_DIR)
-else
-    CXXFLAGS = -c -Wall -O3 -g -std=c++17 -fopenmp -I$(INC_DIR)
-endif
+PYTHON ?= python3
+test: objects/sequencing_smoke objects/genome_edit_map_test objects/sdd_edit_map_test
+	$(PYTHON) tests/test_sequencing.py
+	./objects/genome_edit_map_test
+	./objects/sdd_edit_map_test
 
-LDFLAGS = -fopenmp -lz
-# LDFLAGS are linker flags
-# -fopenmp link openmp library for parallelization
-# -lrt link against the real-time extensions library (sometimes needed when working with POSIX functions)
+clean: clean-profiler
+clean-profiler:
+	rm -f RadiSeqProfiler objects/sequencing_smoke* objects/genome_edit_map_test* objects/sdd_edit_map_test*
 
-SRC = $(wildcard $(SRC_DIR)/*.cpp)
-# Take all source files from SRC_DIR
-OBJS = $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(SRC))
-# For every source file, generate an object file in OBJ_DIR
-EXECUTABLE = RadiSeq
-# Specifies the name of the executable generated
-EXECUTABLE2 = RadiSeqProfiler
-# Seperate executable for the profiler program
-
-# Source file for the new program
-SRC2 = radiSeqProfiler/radiSeqProfiler.cpp
-OBJ2 = $(OBJ_DIR)/radiSeqProfiler.o
-
-# Create the 'objects' directory if it doesn't exist
-$(shell mkdir -p $(OBJ_DIR))
-
-all: $(EXECUTABLE) $(EXECUTABLE2)
-$(EXECUTABLE): $(OBJS)
-	$(CPP) $(OBJS) -o $@ $(LDFLAGS)
-	
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp
-	$(CPP) $(CXXFLAGS) $< -o $@
-# $(SRC) $(EXECUTABLE) -- Dependencies for building the executable
-# $(EXECUTABLE): $(OBJS) -- Rule for linking the object files
-# rest are the commands: to link the object files and create the executable
-# and to compile source files to object files respectively
-
-# Rule for building the new executable
-$(EXECUTABLE2): $(OBJ2)
-	$(CPP) $(OBJ2) -o $@ $(LDFLAGS)
-# Rule for compiling the new radiSeqProfiler.cpp file
-$(OBJ_DIR)/radiSeqProfiler.o: $(SRC2)
-	$(CPP) $(CXXFLAGS) $< -o $@
-
-# Remove all the object files and the executable
-clean:
-	rm -rf $(OBJ_DIR)/*.o $(EXECUTABLE) $(EXECUTABLE2)   
+include tests/integration/integration.mk

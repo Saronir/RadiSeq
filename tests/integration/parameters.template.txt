@@ -1,0 +1,123 @@
+
+merge_damages_from_multiple_particles       = False                   # "True" if the user wishes to define a single genome by combiining damages
+                                                                      #  from multiple SDD files corresponding to different primary simulations
+
+number_of_particles_to_merge                = 1                       # Number of SDD files from individual primary simulations to combine
+
+primary_particles_simulated                 = Unspecified             # Comma seperated list of names of primary particle (strings) that introduced 
+                                                                      # the damages that are going to be combined into a single genome
+sddFilePath = ./zero_damage.sdd
+
+adjust_damages_with_actual_dose             = False                   # "True" if the user wishes to scale the number of damages with the actual dose
+                                                                      # delivered and it is different from expected dose
+
+actual_dose_delivered_data                  = ./actualDose.txt                      # Path to the file containing actual dose delivered in each run
+                                                                      # One file is expected for each SDD files specified
+random_seed = 424242
+                                                                      # If 0, system will automatically generate random seeds completely random
+number_of_threads = 4
+reference_genome_FASTAfile = ./reference.fa
+
+acceptable_difference_in_seq_length_percent = 10                      # Specify what is the maximum acceptable difference in the lengths of the reference genome provided 
+                                                                      # and the genome length of the Monte Carlo model in percentage. 
+output_directory_path = ./pilot_10x
+
+#DSB_threshold_in_bp                         = 10                      # Maximum distance between two opposite strand break to be considered as part of a 
+                                                                      # double-strand break (DSB). Specify the distance in bp
+
+illumina_sequencer                          = NovaSeq6000                  # Name of the Illumina sequencer to be used for sequencing. Only the following names
+                                                                      # can be used: HiSeq1000, HiSeq2000, HiSeq2500_v125, HiSeq2500_v150, HiSeqX and NovaSeq6000
+
+custom_read1_quality_profile_path           = ""                      # Must specify the path to the quality profile file for read 1 if custom sequencer is chosen
+
+custom_read2_quality_profile_path           = ""                      # Must specify the path to the quality profile file for read 2 if custom sequencer is chosen and paired-end sequencing is needed
+
+single_or_bulk_sequencing                   = Single                  # Specify if single-cell or bulk-cell sequencing to be done. It can either be set to 
+                                                                      # 'single' or 'bulk'
+number_of_cells_in_sample = 2
+                                                                      # If X is the number of cells you want to sequence, then that many cells will be randomly sampled from the sample
+number_of_cells_to_sequence = 2
+                                                                      # from the number of cells in sample. 
+read_length = 150
+total_read_coverage = 20
+                                                                      # the read coverage will get distributed over the total number of cells seqeunced
+
+coverage_distribution                       = Uniform                 # Specify the read coverage distribution mode to be used in single-cell sequencing. The generated read coverage can 
+                                                                      # either be "Uniform" or be "MDA" to represent uniform amplification or multiple displacement amplification respectively
+
+degree_of_GC_bias                           = 0.0                     # Specify the slope of the linear portions of the triangular function used for GC bias. Expects a double value.
+
+bin_size_for_GC_bias_estimation             = 10000                   # Specify the bin size to be used for GC bias calculations. 
+
+do_paired_end_sequencing                    = True                    # "True" if the user wishes to perform paired-end sequencing. 
+
+fragment_size_distribution_path             = ""                      # Specify the path to the file containing the DNA fragment size distribution 
+
+min_DNA_fragment_length                     = 200                     # Minimum DNA fragment size (in bp) obtained after size selection if paired-end sequencing.
+
+max_DNA_fragment_length                     = 800                     # Maximum DNA fragment size (in bp) obtained after size selection if paired-end sequencing.
+
+mode_DNA_fragment_length                    = 400                     # Mode value of the DNA fragment size (in bp) distribution for paired-end sequencing.
+
+beta_of_beta_distribution                   = 4.5                     # Beta parameter value for the beta distribution that will be used to represent the fragment size distribution
+
+maximum_errors_in_reads                     = -1                      # Specify the maximum number of indel errors that you are okay to have in a read. 
+                                                                      # Default value of -1 indicates that there is no limit or threshold to the number of errors in a read
+
+#max_fraction_unknown_bases_in_reads         = 1.0                     # Specify what fraction of the bases in a read can be unknown ('N'). Reads with more than this threshold will be ignored.
+                                                                      # Expect a double value in range 0 to 1. 
+
+fraction_of_other_oriented_read_pairs       = 0.0                     # Specify what fraction of the read pairs needs to be in orientations other than inward-oriented (RF, FF, RR read pairs)
+
+read_artifacts_rate                         = 0.0                     # Specify the read artifact formation rate for both read 1 and 2 combined
+
+read1_insertion_error_rate                  = 0.00002                 # Specify the insertion error rate for read 1. Expects a double value between 0 and 1
+                                                                      # Default value obtained from ART program. 
+
+read1_deletion_error_rate                   = 0.00011                 # Specify the deletion error rate for read 1. Expects a double value between 0 and 1
+
+read2_insertion_error_rate                  = 0.00009                 # Specify the insertion error rate for read 2. Expects a double value between 0 and 1
+
+read2_deletion_error_rate                   = 0.00023                 # Specify the deletion error rate for read 2. Expects a double value between 0 and 1
+
+output_FASTQ_filename_prefix                = CELL                    # Prefix for the sequenced output FASTQ file (omit file extension)
+
+make_summary_report                         = True                    # "True" if user wishes to generate a summary report file at the end of run
+
+#begin Lexa's additions for inserting mutations into cells directly
+input_mutations_path = none
+number_of_cells_to_mutate = 2
+
+number_chromo				     = 46			# Default number of chromosomes per cell.
+
+# RadiSeq MutaGen mutation-generation overlay with Del-Ins support
+#
+# RadiSeq first loads radiSeqData/NGSDefaultParameters.txt and then applies
+# values from your run parameter file. Copy these entries into that file or
+# merge this overlay with the rest of your run settings.
+#
+# Frequencies are independent Poisson means per mutated cell.
+structural_variation_frequency = 12
+indel_frequency = 20
+
+# These four proportions divide structural_variation_frequency.
+# Current example sum: 0.475 + 0.254 + 0.169 + 0.102 = 1.000
+proportion_balanced_inversions              = 0.475
+proportion_balanced_translocations          = 0.254
+proportion_long_deletions                   = 0.169
+proportion_delins                           = 0.102
+
+min_balanced_inversion_length               = 50
+max_balanced_inversion_length               = 10000
+min_balanced_translocation_length = 1000
+max_balanced_translocation_length = 10000
+min_long_deletion_length = 1000
+max_long_deletion_length = 10000
+
+# Del-Ins moved-segment size range.
+min_delins_length                           = 100
+max_delins_length                           = 1000
+
+# Short indels remain a separate mutation category.
+min_indel_length = 1
+max_indel_length = 10

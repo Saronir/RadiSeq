@@ -10,6 +10,7 @@ This is a tool to simulate Next Generation Sequencing (NGS) of radiation-exposed
 * [Authors](#authors)
 * [Description](#description)
 * [Features](#features)
+* [Current development build](#current-development-build)
 * [Installation](#installation)
 * [Input Parameters](#input-parameters)
 * [Use cases](#use-cases)
@@ -33,7 +34,7 @@ Use RadiSeq to computationally simulate whole genome DNA sequencing of radiation
 * All input values can be specified in a single parameter file
 * Compatible with any nuclear DNA model that can output an SDD
 * Compatible with haploid and homozygous/heterozygous diploid genomes
-* Multi-threading enabled 
+* Multi-threading via a shared native C++ worker pool (no OpenMP required)
 * Option to switch between single-cell and bulk-cell sequencing
 * Option to perform single-end and paired-end sequencing
 * 6 built-in Illumina sequencers to choose from with an option to specify custom Illumina sequencer
@@ -42,11 +43,31 @@ Use RadiSeq to computationally simulate whole genome DNA sequencing of radiation
 * Users can use any reference genome of their choosing
 * Option to generate a detailed run summary output file
 
+## Current development build
+
+The cumulative sequencer/MutaGen upgrade includes bounded queues with byte-budgeted segment contexts, bulk multinomial allocation, immutable reference-backed mutation and SDD edit maps, and a unified native worker pool. No OpenMP runtime is needed. Rebuild both executables from source after pulling.
+
+```bash
+make clean
+make -j4
+export RADISEQ_DATA_DIR="$PWD/radiSeqData"
+make test
+make integration-replay
+make integration-simulation
+# Full BWA-MEM2 / samtools / bcftools / Delly integration (requires tools):
+make integration-test
+```
+
+Set `total_thread_budget` to cap whole-run native threads including the main thread (0 preserves the legacy ART worker-count configuration). The default segment context budget is 512 MiB; it is not a whole-process RAM cap. `mutation_edit_maps` and `sdd_edit_maps` default to true. MutaGen generation is opt-in; the example mutation settings are in [MutaGenDelInsParameters.txt](radiSeqData/MutaGenDelInsParameters.txt). Set `input_mutations_path = none` unless replaying a real JSON file.
+
+See the [release changelog](docs/native-sdd-changelog.md), [reference/edit-map changes](docs/reference-edit-map-changelog.md), [queue/allocation changes](docs/queue-allocation-changelog.md), [validation/performance changes](docs/validation-performance-changelog.md), [hardening changes](docs/hardening-changelog.md), and [integration test instructions](tests/integration/README.md) for benchmarks, configuration, validation and scientific compatibility notes. Historical SDD strand-break segmentation and seed-level dose-thinning outputs can change because correctness defects were repaired. Full external caller and GRCh38-scale validation remain outstanding.
+
 ## Installation
 ### Prerequisites
 
 * Compiler: Should support C++17 or above
 * OS: Unix-like systems (e.g.: Linux, macOS)
+* GNU Make, POSIX threads, and zlib development headers (e.g. `zlib1g-dev` on Ubuntu)
 
 **Note**: This application was developed on Rocky Linux 8.9.
 
@@ -62,8 +83,8 @@ Use RadiSeq to computationally simulate whole genome DNA sequencing of radiation
    * `gunzip -c Homo_sapiens.GRCh37.dna_rm.primary_assembly.fa.gz > path/to/RadiSeq/radiSeqData/Human_reference_genome.fa`
 5. Compile RadiSeq:
    * `cd path/to/RadiSeq`
-   * `make`<br>
-   Ignore any warnings that you might see.
+   * `make clean && make -j4`<br>
+   Review compiler warnings before using the build for scientific work.
 6. Set up the environment variable 'RADISEQ_DATA_DIR'
    * `export RADISEQ_DATA_DIR=path/to/RadiSeq/radiSeqData`<br>
    You will need to do this step every time you open a fresh Terminal window. Alternatively, you may choose to add this into one of your statup files (eg: .bashrc) if you are comfortable doing so.<br>
@@ -144,7 +165,7 @@ RadiSeq expect an SDD file as a required paramter in every simulation. And that 
 
 ### 4. Simulating an Illumina sequencer that is not in the in-built sequencer list
 RadiSeq comes with 6 Illumina sequencer models built-in. It also has the capability to extend this if the user wishes to simulate other Illumina sequencers with the 'Custom' option for the input parameter: 'illumina_sequencer'. However, user will have to provide their own read quality profiles for the sequencer they want to simulate. The paths to the files containing the read quality profile of read 1 and read 2 (if paired-end sequencing) is expected for the parameters 'custom_read1_quality_profile_path' and 'custom_read2_quality_profile_path' respectively. The [ART_profiler_illumina tool](https://www.niehs.nih.gov/research/resources/software/biostatistics/art/index.cfm) from the ART toolkit can be used to generate compatible quality profiles.
-**Note**: Make sure the read length requested with the custom sequencer does not exceed the maximum acceptable limit compatible with the custom quality profile provided. Read lengths longer than the compatible limit will crash the simulation.  
+**Note**: Make sure the read length requested with the custom sequencer does not exceed the maximum acceptable limit compatible with the custom quality profile provided. Read lengths longer than the compatible limit are rejected.  
 
 ### 5. Modifying DNA fragment size distribution in paired-end sequencing
 The DNA fragment size distribution is modelled as a beta distribution in RadiSeq. Users can modify the fragment size distribution using the four input parameters: 'min_DNA_fragment_length', 'max_DNA_fragment_length', 'mode_DNA_fragment_length' and 'beta_of_beta_distribution'. As the name suggests, these parameters control the minimum, maximum, mode and beta values of the beta distribution respectively. While minimum and maximum values defines the range of the generated DNA fragment lengths, mode and beta values dictate the shape of the fragment size distribution. Below here is an example showing the effect of different beta values on the distribution for a minimum fragment length of 150bp, maximum fragment length of 1000bp and a mode of 350bp. <br>

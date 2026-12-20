@@ -14,6 +14,10 @@
 #include <stdexcept>
 #include <cmath>
 #include <bitset>
+#include <sys/statvfs.h>
+#include <limits>
+#include <cerrno>
+#include <cstring>
 
 
 
@@ -243,54 +247,70 @@ void remove_directory(const std::string& path){
 
 
 //------------------------------------------------------------------------------------------------------
-// This function will check if the disk space available is enough to store all the fasta files and the
-// fastq files produced during the run. If the disk space is not enough, program will exit with an error.
+// Estimate additional storage before each stage. Known mmap reservations are
+// required; estimates involving unknown future compression and mutation growth are advisory.
 //------------------------------------------------------------------------------------------------------
-void checkStorageSize(NGSParameters& parameter, NGSsdd& SDDdata, long one_fasta_size){
-    long total_fasta_size = one_fasta_size * (1+SDDdata.get_num_of_exposures());                        // Total size for all the fasta files (damaged+undamaged cells)
-    int size_readOfLength_one = 32;                                                                     // Estimated size needed for a fastq.gz file with one read of size one
-    long one_read_size = size_readOfLength_one + (2*(parameter.get_read_length()-1));                   // For every new base, 2 bytes will get added to the size needed for one base
-    long total_reads = (parameter.get_total_read_coverage()*report_ref_seq_length)/parameter.get_read_length();
-    long total_fastq_size = one_read_size * total_reads;                                                // Total size for all the fastq files (all read data)
-    long long total_storageSpace_needed = total_fasta_size + total_fastq_size;                          // Total space needed for storage (bytes)
-    std::string formattedStorageNeeded = formatBytes(total_storageSpace_needed);                        // Convert bytes into human readable format
-    
-    const std::string& directoryString = *parameter.get_output_directory();                             // Output storage directory
-    const char* directory = directoryString.c_str();
-    char command[256];                                                                                  // Character array to store the command to be executed
-    snprintf(command, sizeof(command), "df -k \"%s\" | awk 'NR==2 {print $4}'", directory);             // Command string; get the disk space available for the directory (in Kilobytes)
+namespace {
+long long checked_storage_number(long double n) {
+    if (!std::isfinite(n) || n < 0 ||
+        n >= static_cast<long double>(std::numeric_limits<long long>::max()))
+        throw std::runtime_error("Storage estimate exceeds supported range");
+    return static_cast<long long>(std::ceil(n));
+}
+}
 
-    FILE* pipe = popen(command, "r");                                                                   // Execute the command
-    if (!pipe || !total_fasta_size){                                                                    // If we can't execute the command or if the fasta size was zero, then exit
-        std::cerr<<"\n WARNING: Unable to determine the disk space available for storage \n"
-                 <<" Estimated storage space needed to run the program with the given parameters is "<<formattedStorageNeeded<<"\n"
-                 <<" If the available space is less than the estimate, the program might stop with an error at the end of the run\n";
+long long estimateReadCount(double coverage, long double genome_bases,
+        int read_length, bool paired, bool bulk, std::size_t records) {
+    if (read_length < 1 || !std::isfinite(coverage) || coverage < 0 ||
+        !std::isfinite(genome_bases) || genome_bases < 0)
+        throw std::runtime_error("Invalid storage estimate inputs");
+    const long double reads=static_cast<long double>(coverage)*genome_bases/read_length;
+    // Bulk rounds the total once and truncates to complete pairs. Single-cell
+    // rounds per record; each record may contribute one extra read for PE.
+    if (bulk) {
+        const auto rounded=checked_storage_number(std::round(reads));
+        return paired ? rounded/2*2 : rounded;
+    }
+    return checked_storage_number(reads+(paired ? static_cast<long double>(records) : 0));
+}
+
+StorageEstimate estimateStorage(long long template_bytes, int damaged_cells,
+        int mutated_cells, long double read_target, int read_length) {
+    if (template_bytes < 0 || damaged_cells < 0 || mutated_cells < 0 || read_length < 1)
+        throw std::runtime_error("Invalid storage estimate inputs");
+    StorageEstimate e;
+    e.required_scratch=checked_storage_number((static_cast<long double>(template_bytes)+10000)*damaged_cells);
+    // Mutations can grow or shrink the genome; its exact size is not known yet.
+    e.estimated_mutated_fasta=checked_storage_number(static_cast<long double>(template_bytes)*mutated_cells);
+    e.estimated_reads=checked_storage_number(read_target);
+    e.estimated_fastq=checked_storage_number(static_cast<long double>(e.estimated_reads)*(2.0L*read_length+96));
+    return e;
+}
+
+void checkStorageSize(const std::string& directory, const StorageEstimate& e, const std::string& phase) {
+    const auto estimated_total=checked_storage_number(static_cast<long double>(e.required_scratch)+
+        e.estimated_mutated_fasta+e.estimated_fastq);
+    std::cout << "\n Storage preflight (" << phase << "): additional mmap reservation "
+              << formatBytes(e.required_scratch) << ", estimated mutation FASTAs "
+              << formatBytes(e.estimated_mutated_fasta) << ", estimated raw-equivalent FASTQ "
+              << formatBytes(e.estimated_fastq) << " (" << e.estimated_reads << " reads)\n";
+    struct statvfs fs{};
+    if (statvfs(directory.c_str(), &fs) != 0) {
+        std::cerr << " WARNING: cannot query available storage: " << std::strerror(errno) << '\n';
         return;
     }
-
-    char buffer[128];                                                                                   // Character array to store the command output read from the pipe
-    std::string result = "";
-    if (fgets(buffer, 128, pipe) != nullptr)
-        result = buffer;
-
-    pclose(pipe);                                                                                       // Close pipe 
-
-    if (result.empty()){                                                                                // If failed to determine the disk space, return
-        std::cerr<<"\n WARNING: Unable to determine the disk space available for storage \n"
-                 <<" Estimated storage space needed to run the program with the given parameters is "<<formattedStorageNeeded<<"\n"
-                 <<" If the available space is less than the estimate, the program might stop with an error at the end of the run\n";
-        return;
-    }
-
-    long long spaceAvailable = std::stoll(result)*1000;                                                 // Disk space available (bytes)
-    std::string formattedSpaceAvailable = formatBytes(spaceAvailable);                                  // Convert bytes into human readable format
-    
-    if (total_storageSpace_needed>spaceAvailable){                                                      // If available space is not enough 
-        std::cerr<<"\n ERROR: Inadequate storage space ("<<formattedSpaceAvailable<<")\n"
-                 <<" Estimated storage space needed to run the program with the given parameters is "<<formattedStorageNeeded<<"\n";
-        exit(EXIT_FAILURE);
-    }
-    return ;
+    const long double available=static_cast<long double>(fs.f_bavail)*fs.f_frsize;
+    std::cout << " Additional estimated space: " << formatBytes(estimated_total)
+              << "; available: " << formatBytes(static_cast<long long>(std::min(
+                  available,static_cast<long double>(std::numeric_limits<long long>::max()-1)))) << '\n';
+    if (available < e.required_scratch)
+        throw std::runtime_error("Inadequate storage space for required mmap reservation ("+phase+")");
+    // Compression effectiveness, mutation growth and damaged FASTA expansion
+    // are not known in advance. Do not reject viable compressed runs based on
+    // an uncompressed estimate alone. Actual mmap allocation/write errors fail.
+    if (available < estimated_total)
+        std::cerr << " WARNING: free space below raw-equivalent estimate; actual consumption"
+                     " depends on compression and genome changes.\n";
 }
 //------------------------------------------------------------------------------------------------------
 
@@ -442,56 +462,13 @@ double GCBias::get_GCbias_slope(){                                              
 void GCBias::set_GCbias_peak(double mean_GC_content){                                                   // Function to set the peak (X1) of the triangular bias function at the mean GC content
     peak = mean_GC_content;
 }
-double GCBias::get_GCfraction(const std::string& chrm_seg_seq){
-    double GCfraction_bin{0.0};
-    std::bitset<256> isN;
-    std::bitset<256> isGC;
-    isN.set('N');                                                                                       // Set the character bit to be of 'N'   
-    isGC.set('G');                                                                                      // Set the character bit to be of 'G'              
-    isGC.set('C');                                                                                      // Set the character bit to be also of 'C'
-    int GC_count{0};    
-    int N_count{0};
-    int num_GC_bins{0};
-    for(size_t i=0; i<chrm_seg_seq.size(); i++){
-        char currentChar = chrm_seg_seq[i]; 
-        if(isGC.test(static_cast<unsigned char>(currentChar))) GC_count++;                              // Increase the GC count if G or C
-        if(isN.test(static_cast<unsigned char>(currentChar))) N_count++;                                // Increase the N count if N
-        if((i+1)%bin_size==0){                                                                          // If i+1 index is a multiple of the GC_binSize
-            if((bin_size-N_count)!= 0){                                                                 // Bin fraction should only be calulated if not all elements in the bin are N
-                GCfraction_bin += (static_cast<double>(GC_count/(bin_size-N_count)));
-            }
-            num_GC_bins++; GC_count = 0; N_count = 0;                                                   // Increase the bin count and reset other counters
-        }
+double GCBias::get_GCfraction(const std::string& sequence){
+    std::size_t gc=0, known=0;
+    for (char base: sequence) {
+        if (base=='C' || base=='G') { ++gc; ++known; }
+        else if (base=='A' || base=='T') ++known;
     }
-    int unprocessed_segment = chrm_seg_seq.size()-(num_GC_bins*bin_size);                               // Find if there is more sequence than the full bins or if the sequence is smaller than one binSize
-    if (unprocessed_segment>100){                                                                       // Calculate the GC fraction is the remaining sequence is long enough. 100 is selected randomly (read length is ideal)
-        if((unprocessed_segment-N_count) != 0){
-            GCfraction_bin += (static_cast<double>(GC_count/(unprocessed_segment-N_count)));
-        }
-        num_GC_bins++;
-    }
-
-    /* size_t bin_count = chrm_seg_seq.size()/bin_size;
-    if (bin_count == 0){return 0.0;}                                                                    // Return if chrm seg size < bin size
-    for (size_t i=0; i<bin_count; i++){
-        size_t bin_start = i * bin_size;
-        size_t bin_end = bin_start+bin_size;
-        //long bin_GC_count = std::count_if(chrm_seg_seq.begin()+bin_start, chrm_seg_seq.begin()+bin_end,[](char c){return(c == 'G' || c == 'C');});
-        long bin_GC_count{0};
-        long bin_N_count{0};
-        for (auto it = chrm_seg_seq.begin()+bin_start; it!=chrm_seg_seq.begin()+bin_end; ++it){
-            char c = *it;
-            if(c == 'G' || c == 'C'){
-                bin_GC_count++;                                                                         // Increment 'G' and 'C' count
-            }else if(c == 'N'){
-                bin_N_count++;                                                                          // Increment 'N' count
-            }
-        }
-        if (bin_size == bin_N_count){return 0.0;}                                                       // Return if all the elements of the bin are N's
-        GCfraction_bin += (static_cast<double>(bin_GC_count)/(bin_size-bin_N_count));                   // GC fraction should be calculated with the total non-N bases counted
-    } */
-    //return (GCfraction_bin/bin_count);                                                                  // This is the mean GC fraction of the current chromosome segment 
-    return num_GC_bins!=0 ? (GCfraction_bin/num_GC_bins):0.0; 
+    return known ? static_cast<double>(gc)/known : 0.0;
 }
 
 double GCBias::get_GCbias(double GC_content){                                                           // Get the bias value from the traingualar bias function specified by the slope and peak

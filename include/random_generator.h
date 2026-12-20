@@ -17,6 +17,8 @@
 
 namespace rng{
     
+    inline std::mt19937 mutation_mt; // MutaGen is currently serial; do not share across parallel calls.
+    inline void initMutationSeed(unsigned seed) { std::seed_seq s{seed,0x4d555441U}; mutation_mt.seed(s); }
     inline std::mt19937 mt;                                                                     // Initialize a Mersenne Twister rng object
     inline std::vector<std::mt19937> local_mt;                                                  // Initialize a vector to hold Mersenne Twister rng object for each local thread
 
@@ -110,17 +112,17 @@ namespace rng{
         return(0);                                                                               // Properly weighted data should not execute this return
     }
     inline int poisson_sample(double mean){ //thread safe poisson sampler for mutagen -LL
-        static thread_local std::mt19937 generator{std::random_device{}()};
+        auto& generator = mutation_mt;
         std::poisson_distribution<int> dist(mean);
         return dist(generator);
     }
     inline int int_sample(int lowerBound, int upperBound){ //thread safe integer sampler for mutagen -LL
-        static thread_local std::mt19937 generator{std::random_device{}()};
+        auto& generator = mutation_mt;
         std::uniform_int_distribution<int> dist(lowerBound, upperBound);
         return dist(generator);
     }
     inline double double_sample_0to1() {
-        static thread_local std::mt19937 generator{std::random_device{}()};
+        auto& generator = mutation_mt;
         static thread_local std::uniform_int_distribution<int> dist(0, 999999999);
         return dist(generator) / 1e9;
     }
@@ -175,7 +177,7 @@ namespace rng{
             "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
             "abcdefghijklmnopqrstuvwxyz";
 
-        static thread_local std::mt19937 rng{std::random_device{}()};
+        auto& rng = mutation_mt;
         static std::uniform_int_distribution<std::size_t> dist(0, sizeof(charset) - 2);
 
         std::string result;

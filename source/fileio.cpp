@@ -12,9 +12,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstring>
-#include <omp.h>
+
 #include <filesystem>
 #include <algorithm>
+#include <cerrno>
+#include <limits>
+#include <charconv>
 
 #include "fileio.h"
 #include "support_functions.h"
@@ -102,38 +105,27 @@ void readParameterFile(const std::string* paramfile, NGSParameters& parameter){
 // that corresponds to the starting of new exposures. This list will have (number of exposure +1) elements. The last 
 // element would be the end position of the SDD file
 //------------------------------------------------------------------------------------------------------------------------
-int countExposuresSDD(const std::string* sddfile, std::vector<std::streampos>& exposureLines){
-    if(!checkFileExists(sddfile)){
-        std::cerr<<"\n ERROR: The SDD file provided: "<<*sddfile<<" is invalid\n";
-        exit(EXIT_FAILURE);
+int countExposuresSDD(const std::string* path, std::vector<std::streampos>& offsets) {
+    std::ifstream input(*path,std::ios::binary);
+    if(!input) throw std::runtime_error("Cannot read SDD: "+*path);
+    offsets.clear();
+    bool header=false;
+    std::string line;
+    while(true) {
+        auto pos=input.tellg();
+        if(!std::getline(input,line)) break;
+        if(!header) {
+            if(!line.empty() && line.front()=='*') header=true;
+        } else if(!line.empty() && line.front()=='2') offsets.push_back(pos);
     }
-    std::ifstream Sfile(*sddfile);                                                                        // Starting an ifstream instance with SDD filename
-    std::string line;                                                                                     // Temporary variable to hold each line read
-    bool end_of_header_found(false);                                                                      // A flag to check if the end of the header reached
-    int exp_count(0);                                                                                     // Counter for every new exposure found. Default is 0.
-    std::streampos current_line;                                                                          // Temporary variable to store the starting position of the line that is currntly read
-
-    while(std::getline(Sfile, line)){                                                                     // Loop through each line in the file
-        if(line.empty()){
-            current_line = Sfile.tellg();                                                                 // Get the end position of the current line that is being read. This would be the starting position of the next
-            continue;
-        }else{                                                                                            // Process only non-empty lines
-            if(!end_of_header_found){
-                if(line[0]=='*'){                                                                         // End of the header line starts with '*' character
-                    end_of_header_found = true;
-                }
-                current_line = Sfile.tellg();                                                             // Get the end position of the current line that is being read. This would be the starting position of the next
-                continue;
-            }
-            if(line[0] == '2'){                                                                           // New exposure entries starts with 2 in data field 1
-                exp_count++;                                                                              // Increment the exposure counter
-                exposureLines.push_back(current_line);                                                    // Add current line to the list of all new exposure lines
-            }
-            current_line = Sfile.tellg();                                                                 // Get the position following the current line that was just read. This would be the starting position of next line
-        }
-    }
-    exposureLines.push_back(current_line);                                                                // Store the final position in the file after all lines are read
-    return exp_count;
+    if(input.bad() || !header) throw std::runtime_error("Invalid SDD header or read error: "+*path);
+    input.clear();input.seekg(0,std::ios::end);
+    const auto end=input.tellg();
+    if(end<0 || offsets.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::runtime_error("Invalid SDD size or exposure count");
+    const auto count=static_cast<int>(offsets.size());
+    offsets.push_back(end);
+    return count;
 }
 //------------------------------------------------------------------------------------------------------------------------
 
@@ -181,87 +173,26 @@ std::vector<double> readActualDosefile(const std::string* dosefile, int lineCoun
 //------------------------------------------------------------------------------------------------------------------------
 // A function to read any file that is formatted like an SDD file and get specific header fields 
 //------------------------------------------------------------------------------------------------------------------------
-void readSDDfileHeader(const std::string* sddfile, NGSsdd& SDDdata, bool readFullHeader){
-    if(!checkFileExists(sddfile)){
-        std::cerr<<"\n ERROR: The SDD file provided: "<<*sddfile<<" is invalid\n";
-        exit(EXIT_FAILURE);
-    }
-    std::ifstream Sfile(*sddfile);                                                                        // Starting an ifstream instance with SDD filename
-    std::string line;                                                                                     // Temporary variable to hold each line read
-    
-    while(std::getline(Sfile, line)){                                                                     // Loop through each line in the file
-        if (!line.empty()){                                                                               // Process only non-empty lines
-            if(line[0]!='*'){                                                                             // End of the header line starts with '*' character
-                if(line.find("Dose or fluence")==0){                                                      // Field 11 of the SDD header
-                    SDDdata.set_expected_dose_gy(&line); 
-                    if(!readFullHeader){break;}                                                           // A flag to check of the rest of the header is also needed 
-                }else if(line.find("Chromosome sizes")==0){                                               // Field 15 of the SDD header
-                    SDDdata.set_chrom_size_bp(&line);
-                    SDDdata.set_cell_ploidy_and_chrom_mappping(&line);
-                }
-            }else{                                                                                        // when end of the header is reached
-                break;
-            }                                                                                 
+void readSDDfileHeader(const std::string* path,NGSsdd& data,bool first) {
+    std::ifstream input(*path);
+    if(!input) throw std::runtime_error("Cannot read SDD header: "+*path);
+    std::string line;
+    bool dose=false,sizes=false,end=false;
+    while(std::getline(input,line)) {
+        if(line.empty()) continue;
+        if(line.front()=='*') {end=true;break;}
+        if(line.find("Dose or fluence")==0) {
+            if(dose) throw std::runtime_error("Duplicate SDD dose header");
+            data.set_expected_dose_gy(&line);dose=true;
+        } else if(line.find("Chromosome sizes")==0) {
+            if(sizes) throw std::runtime_error("Duplicate SDD chromosome header");
+            data.set_chrom_size_bp(&line);sizes=true;
+            if(first) data.set_cell_ploidy_and_chrom_mappping(&line);
         }
     }
+    if(!end||!dose||!sizes) throw std::runtime_error("Incomplete SDD header: "+*path);
 }
-//------------------------------------------------------------------------------------------------------------------------
 
-
-
-//------------------------------------------------------------------------------------------------------------------------
-// This function will read one exposure data from one SDD file at a time completely independantly depending on the values
-// of SDDfilenumber and exposureNum parameters passed. Function then sets all the essential SDD data fields 
-//------------------------------------------------------------------------------------------------------------------------
-void readSDDfileData(const std::string* sddfile, NGSsdd& SDDdata, int SDDfilenumber, int exposureNum, std::vector<std::string>& lineStack, int groupTID){
-    #pragma omp single
-    {
-        std::ifstream Sfile(*sddfile);                                                                    // Starting an ifstream instance with SDD filename
-        std::string line;                                                                                 // Temporary variable to hold each line read
-        std::streampos start_pos = SDDdata.get_exposureLines(SDDfilenumber, exposureNum);                 // Get the line number corresponding to the start of exposure in this SDD file
-        std::streampos end_pos = SDDdata.get_exposureLines(SDDfilenumber, exposureNum+1);                 // Get the line number corresponding to the end of this exposure data in this SDD file
-        lineStack.clear();                                                                                // Empty the vector for each SDD file
-        Sfile.seekg(start_pos);                                                                           // Set the position of the stream to the starting of new exposure data 
-        std::streampos currentPos = Sfile.tellg();                                                             
-        while(currentPos < end_pos){                                                                      // Process only the lines that correspond to this exposure data
-            std::getline(Sfile, line);  
-            if(!line.empty()){
-                lineStack.push_back(line);                                                                // Populate the lineStack vector
-            }
-            currentPos = Sfile.tellg();
-        }
-    }
-    #pragma omp barrier
-
-    if(!lineStack.empty()){                                                                               // If the line stack is not empty
-        #pragma omp single
-        {
-            int nWorkThreads = omp_get_num_threads();
-            SDDdata.reset_workThread_data_holders(groupTID);                                              // Reset all sub-group thread data holding parameters
-            SDDdata.reset_temporary_damage_vecs(groupTID);                                                // Reset remaining sub-group thread data holding parameters
-            SDDdata.init_set_workThread_data_holders(groupTID, nWorkThreads);                             // Resize all sub-group thread data holding vectors
-        }
-        #pragma omp barrier
-        #pragma omp for
-        for(size_t i=0; i<lineStack.size(); i++){                                                         // Iterate over the line stack and process each line independantly
-            int workerTID = omp_get_thread_num();                                                         // Get the worker thread ID
-            SDDdata.set_all_sdd_data_fields(&lineStack[i], groupTID, workerTID);
-        }
-    }
-
-    return;
-}
-//------------------------------------------------------------------------------------------------------------------------
-
-
-
-//------------------------------------------------------------------------------------------------------------------------
-// A function to read the user-provided text file that has the DNA fragment size distribution data. The file is expected to
-// have two values seperated by a space in each row. Function exits with error if the data format is incorrect. If the 
-// DNA fragment size distribution has a step size other than 1, the function will perform linear interpolation to find
-// data for each step of size 1. Finally, it will normalize the fragment count with the total and return both the minimum
-// DNA fragment length and the normalized fragment count vector
-//------------------------------------------------------------------------------------------------------------------------
 std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* filename){
     std::ifstream file(*filename);                                                                      // Starting the ifstream object for the DNA fragment size distribution file
     std::vector<std::pair<int, double>> fragmentDist;                                                   // Pair of (fragmentLength, normalizedCount) from each row in the file
@@ -292,6 +223,9 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
                 <<" Each row in this file is expected to have two values, seperated by a space, that corresponds to the fragment size and normalized count of that fragment respectively\n";
                 exit(EXIT_FAILURE);                                                                     // Exit failure if the file is not formatted correctly
             }
+            std::string extra;
+            if (length<1 || !std::isfinite(count) || count<0 || (ss>>extra))
+                throw std::runtime_error("Invalid fragment distribution row");
             fragmentDist.push_back(std::make_pair(length, count));                                      // Store the values to the vector
             total_count += count;                                                                       // Calculate the total of all the count
 	    }   
@@ -303,7 +237,11 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
         exit(EXIT_FAILURE); 
     }
 
-    std::sort(fragmentDist.begin(), fragmentDist.end());                                                // Sort the fragments by length
+    std::sort(fragmentDist.begin(), fragmentDist.end());
+    for (std::size_t i=1;i<fragmentDist.size();++i)
+        if (fragmentDist[i-1].first==fragmentDist[i].first)
+            throw std::runtime_error("Duplicate fragment distribution length");
+    if (!(total_count>0) || !std::isfinite(total_count)) throw std::runtime_error("Invalid fragment distribution mass");                                                // Sort the fragments by length
 
     int min_fragment_length = fragmentDist.front().first;                                               // Get the minimum fragment length
     int max_fragment_length = fragmentDist.back().first;                                                // Get the maximum fragment length
@@ -344,6 +282,24 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
 // A function to create a file with an associated memory map. This function takes in the path to the file you want to create,
 // and the file size you are expecting to reserve. A pointer to the memory map of the generated file will be returned.
 //------------------------------------------------------------------------------------------------------------------------
+namespace {
+// A sparse ftruncate alone can succeed even when writes through mmap later
+// raise SIGBUS for ENOSPC. Reserve the backing space before touching pages.
+void reserve_mapped_space(int fd, std::size_t size) {
+    if (size==0 || size>static_cast<std::size_t>(std::numeric_limits<off_t>::max())) {
+        std::cerr << "ERROR: invalid mmap reservation size\n";
+        close(fd); exit(EXIT_FAILURE);
+    }
+    const int result=posix_fallocate(fd,0,static_cast<off_t>(size));
+    if (result==EOPNOTSUPP || result==ENOSYS) {
+        std::cerr << "WARNING: filesystem cannot preallocate mmap backing storage; "
+                     "free space can change during the run\n";
+    } else if (result) {
+        std::cerr << "ERROR: mmap storage reservation failed: " << std::strerror(result) << '\n';
+        close(fd); exit(EXIT_FAILURE);
+    }
+}
+}
 char* createMemoryMappedFile(const std::string& filePath, size_t file_size){
     // This is a system call to open the file. O_RDWR: File should be opened with read and write rights; O_CREAT: Create the file if not already existing. S_IRUSR | S_IWUSR: Give the user (ownder) the read and right previlages respectively
     int fileData = open(filePath.c_str(), O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);                                                                                                        
@@ -357,6 +313,8 @@ char* createMemoryMappedFile(const std::string& filePath, size_t file_size){
         close(fileData);
         exit(EXIT_FAILURE);                                                                               // If failed, exit with error
     }
+
+    reserve_mapped_space(fileData,file_size);
 
     // mmap function is used to map the file. PROT_READ | PROT_WRITE flags are for read and write permissions, MAP_SHARED sets the memory map accessible by other proceses and 0 is an offset to indicate mapping starts at the beginning of the file
     char* mapped_data = static_cast<char*>(mmap(nullptr, file_size, PROT_READ | PROT_WRITE, MAP_SHARED, fileData, 0));
@@ -418,6 +376,7 @@ void resizeMemoryMappedFile(char*& mapped_data, int& fileDescriptor, size_t& cur
         exit(EXIT_FAILURE);
     }
 
+    reserve_mapped_space(fileDescriptor,newFileSize);
     char* new_mapped_data = static_cast<char*>(mmap(nullptr, newFileSize, PROT_READ | PROT_WRITE, MAP_SHARED, fileDescriptor, 0));// Map the re-sized file again to a new pointer
     if (new_mapped_data == MAP_FAILED){                                                                   // Exit with an error if this mapping of the new file failed
         perror("\nERROR: Failed to remap the memory-mapped file with a new size.\n");
@@ -475,95 +434,25 @@ int getNextChromSeq(std::ifstream& ref_seq, std::string& chrom_seq, std::string&
 // read the chromosome sequence, and merge multiple lines together. The string passed by reference will get the value of 
 // the chromosome sequence. By calling this function in a loop, we can get all the chromosome seqs one-by-one
 //------------------------------------------------------------------------------------------------------------------------
-int getNextChromSeq_MM(const char* refSeqData, size_t refSize, size_t& position, std::string& chrom_seq, std::string& chromSeq_ID){
-/*     chrom_seq.clear();                                                                                    // Clear the previously stored value if any
-    chromSeq_ID.clear();                                                                                  // Clear the previously stored value of sequence ID if any
-    std::ostringstream tmpStringBuffer;                                                                   // Temporary Buffer string to store sequence strings to be combined
-    int success_flag = 0;                                                                                 // This will return 0 if no more sequences are left to read
-
-    if (position >= refSize){                                                                             // If we've reached the end of the memory-mapped data, return 0.
-        return 0;  
+int getNextChromSeq_MM(const char* data, size_t size, size_t& position,
+                       std::string& sequence, std::string& id, bool keep_empty){
+    sequence.clear(); id.clear();
+    while (position < size) {
+        while (position < size && data[position] != '>' && data[position] != '\0') ++position;
+        if (position == size || data[position] == '\0') return 0;
+        size_t end = position;
+        while (end < size && data[end] != '\n' && data[end] != '\0') ++end;
+        id.assign(data+position, end-position);
+        id.erase(id.find_last_not_of(" \n\r\t")+1);
+        position = end < size && data[end] == '\n' ? end+1 : end;
+        sequence.clear();
+        while (position < size && data[position] != '>' && data[position] != '\0') {
+            if (!std::isspace(static_cast<unsigned char>(data[position]))) sequence += data[position];
+            ++position;
+        }
+        if (keep_empty || !sequence.empty()) return 1;
     }
-
-    while (position < refSize && refSeqData[position] != '>' && refSeqData[position] != '\0'){
-        position ++;
-    }
-
-    if (refSeqData[position] == '>'){                                                                     // If the character is '>', it is the start of the chrom ID
-        size_t end = position;                                                                            // A variable to hold the end position of the chrom ID
-        while (end < refSize && refSeqData[end] != '\n'){                                                 // Find the end of the chrom ID line
-            end++;
-        }
-        chromSeq_ID = std::string(&refSeqData[position], end - position);                                 // Get a substring from 'position' to 'end' from genomeTempate_data. Extracting chrom ID
-        chromSeq_ID.erase(chromSeq_ID.find_last_not_of(" \n\r\t") + 1);                                   // Trim whitespaces at the end
-        position = end + 1;                                                                               // Move the position to the next line
-        
-        // Get the strand sequence
-        while (position < refSize && refSeqData[position] != '>'){
-            if (!(std::isspace(refSeqData[position]) || refSeqData[position] == '\n' || refSeqData[position] == '\r' || refSeqData[position] == '\t')){
-                chrom_seq += refSeqData[position];
-            }
-            position++;                                                                                   // Move to the next character
-        }
-        success_flag++;
-    }
-
-    if (!success_flag){                                                                                   // Return false if the forward strand cannot be read
-        return 0;
-    }
-
-    return success_flag;                                                                                  // Return 0 if either reached the end or if no sequence found
-} */
-    while (position < refSize){
-        chrom_seq.clear(); // Clear the previously stored value if any
-        chromSeq_ID.clear(); // Clear the previously stored value of sequence ID if any
-        int success_flag = 0; // This will return 0 if no more sequences are left to read
-
-        if (position >= refSize) { // If we've reached the end of the memory-mapped data, return 0.
-            return 0;
-        }
-
-        // Move to the next '>' character, indicating the start of the next chromosome ID
-        while (position < refSize && refSeqData[position] != '>' && refSeqData[position] != '\0') {
-            position++;
-        }
-
-        if (position >= refSize) { // Check again for the end of the data after moving the position
-            return 0;
-        }
-
-        if (refSeqData[position] == '>') { // If the character is '>', it is the start of the chrom ID
-            size_t end = position; // A variable to hold the end position of the chrom ID
-            while (end < refSize && refSeqData[end] != '\n') { // Find the end of the chrom ID line
-                end++;
-            }
-            chromSeq_ID = std::string(&refSeqData[position], end - position); // Extract chrom ID
-            chromSeq_ID.erase(chromSeq_ID.find_last_not_of(" \n\r\t") + 1); // Trim whitespaces at the end
-            position = end + 1; // Move the position to the next line after the header
-
-            // Get the strand sequence, skipping whitespace and invalid characters
-            while (position < refSize && refSeqData[position] != '>') {
-                if (!(std::isspace(refSeqData[position]) || refSeqData[position] == '\n' ||
-                      refSeqData[position] == '\r' || refSeqData[position] == '\t' || refSeqData[position] == '\0')) {
-                    chrom_seq += refSeqData[position]; // Append valid characters to the sequence
-                }
-                position++; // Move to the next character
-            }
-
-            // If the sequence is empty (e.g., consecutive '>' headers), continue to the next sequence
-            if (chrom_seq.empty()) {
-                continue; // Skip to the next loop iteration to process the next chromosome sequence
-            }
-
-            success_flag++; // Successfully processed a chromosome ID and sequence
-        }
-
-        if (success_flag) {
-            return success_flag; // Return if a valid sequence was found
-        }
-    }
-
-    return 0; // Return 0 if no valid sequences are left to read
+    return 0;
 }
 //------------------------------------------------------------------------------------------------------------------------
 
@@ -609,20 +498,23 @@ void writeBatchToMMFile(std::vector<std::string>& batch_buffer, char*& position_
     }
     for (const std::string& data : batch_buffer){                                                         // Parsing through the batch_buffer 
         if (!data.empty()){                                                                               // Skip empty lines if any
-            long spaceLeft_in_MM = (reinterpret_cast<char*>(fileMapping+fileSize)-(position_in_File+data.size())); // Remaining space in MM = end pointer - current pointer. -ve if the allotted storage limit exceeded. It's a pointer operation.
-            if (spaceLeft_in_MM < 0){                                                                     // If there is not enough space in the memory-mapped file to write this data
-                if (filePath != "NA"){                                                                    // If a valid file path is given to indicate memory-map resizing should be done, then
-                    int fileDescriptor = open(filePath.c_str(), O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);     // Reopen the file that we want to re-size to get the file descriptor
-                    if (fileDescriptor == -1){
-                        perror("ERROR: Failed to reopen the file");
-                        exit(EXIT_FAILURE);
+            const auto offset=static_cast<std::size_t>(position_in_File-fileMapping);
+            if (offset>fileSize || data.size()>fileSize-offset) {
+                if (filePath != "NA") {
+                    int fileDescriptor=open(filePath.c_str(),O_RDWR);
+                    if (fileDescriptor==-1) {
+                        perror("ERROR: Failed to reopen the file"); exit(EXIT_FAILURE);
                     }
-                    size_t newFileSize = (fileSize-spaceLeft_in_MM) + 10000000;                           // What is immediately needed (initial fize size + more required for the current data) + 10 MB extra (in bytes)
-                    ptrdiff_t  offset = position_in_File - fileMapping;                                   // Offset determines how far was the current position in the initially mapped file. ptddiff_t is a pointer difference type
-                    resizeMemoryMappedFile(fileMapping,fileDescriptor,fileSize,newFileSize);              // Re-map the file after changing it's size
-                    position_in_File = fileMapping + offset;                                              // Modify the position in file where we want to write next to the new map + offset (end of the data in map)
-                    size_t newAllottedSpace = newFileSize - fileSize;                                     // This is the newly allotted size for the memory mapped file after resizing
-                    memset(position_in_File,' ', newAllottedSpace);                                       // Initialize this space with whitespace to avoid having unrecognized reminiscence of old data that was in those memory before
+                    const auto oldFileSize=fileSize;
+                    if (offset>std::numeric_limits<std::size_t>::max()-data.size() ||
+                        offset+data.size()>std::numeric_limits<std::size_t>::max()-10000000) {
+                        std::cerr<<"ERROR: mmap size overflow\n"; close(fileDescriptor); exit(EXIT_FAILURE);
+                    }
+                    const auto newFileSize=offset+data.size()+10000000;
+                    resizeMemoryMappedFile(fileMapping,fileDescriptor,fileSize,newFileSize);
+                    close(fileDescriptor);
+                    position_in_File=fileMapping+offset;
+                    memset(fileMapping+oldFileSize,' ',fileSize-oldFileSize);
                 }else{
                     std::cerr << "\nError: Insufficient space in memory-mapped file\n";                   // If there is not enough space to write the next set of data and memory map is not asked to be resized, print error and break
                     exit(EXIT_FAILURE);
@@ -828,52 +720,53 @@ int readFastaMemoryMap(const char* genomeTemplate_data, size_t templateSize, siz
 // This function will only consider quality scores with identifier '.' in this program. Need modifications if base-specific
 // score to be considered.
 //------------------------------------------------------------------------------------------------------------------------
-void make_quality_distribution(std::ifstream& read_quality_file, std::vector<std::map<unsigned int, unsigned short>>& quality_distribution_vec){
-    quality_distribution_vec.clear();                                                                     // Clear any previously stored values
-    char quality_identifier;                                                                              // Variable to hold the quality identifier character
-    int read_pos;                                                                                         // Variable to store the read position for which the score is accociated
-    
-    while(!read_quality_file.eof()){
-        std::string line;
-        
-        // Process the first line in the line pair corresponding to the quality score 
-        getline(read_quality_file, line);                                                                 // Get the first line from the read_quality_profile file provided
-        if(line.length() == 0) continue;                                                                  // Continue if the line is empty
-		if(line[0] != '.') continue;                                                                      // Process the quality score lines starting with '.' only. These lines are the quality scores that are not specific to a nitrogen base
-        std::istringstream lineString(line);                                                              // Convert the line into a string stream
-        lineString>>quality_identifier;                                                                   // Assign quality identifier from the lineString. Important step to remove the character from the string
-        lineString>>read_pos;                                                                             // Assign read position from the lineString. This is needed to remove the value from the string
-
-        unsigned short score;                                                                             // Individual quality score values from the line string
-        std::vector<unsigned short> quality_score;                                                        // Vector to hold all the quality scores
-        while (lineString >> score){                                                                      // Get each score value from the string stream and assign it to score variable
-            quality_score.push_back(score);                                                               // Populate the quality score vector
+void make_quality_distribution(std::ifstream& input, QualityProfile& profile){
+    profile.clear();
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty() || line[0] != '.') continue;
+        std::istringstream scores(line);
+        char marker; int position;
+        if (!(scores >> marker >> position) || position != static_cast<int>(profile.size()))
+            throw std::runtime_error("Invalid quality profile position");
+        std::vector<unsigned short> values;
+        std::string score_token;
+        while (scores >> score_token) {
+            int score=0;
+            const auto parsed=std::from_chars(score_token.data(),score_token.data()+score_token.size(),score);
+            if (parsed.ec!=std::errc{} || parsed.ptr!=score_token.data()+score_token.size())
+                throw std::runtime_error("Invalid quality scores");
+            if (score < 0 || score >= 80) throw std::runtime_error("Quality score outside [0,79]");
+            values.push_back(static_cast<unsigned short>(score));
         }
-
-        // Process the second line in the line pair corresponding to the cumulative frequency of the score
-        getline(read_quality_file, line);                                                                 // Get the second line from the line pair
-        lineString.clear();                                                                             
-        lineString.str(line);                                                                             // Assign the new line as lineString
-        lineString>>quality_identifier;
-        lineString>>read_pos;
-
-        unsigned long frequency;                                                                          // Individual cumulative frequency value
-        std::vector<unsigned long> cumulative_frequency;                                                  // Vector to hold all the cumulative frequencies
-        while (lineString >> frequency){  
-            cumulative_frequency.push_back(frequency); 
+        if (!scores.eof() || values.empty() || !std::is_sorted(values.begin(),values.end()))
+            throw std::runtime_error("Invalid quality scores");
+        if (!std::getline(input, line)) throw std::runtime_error("Missing quality frequencies");
+        std::istringstream frequencies(line);
+        int frequency_position;
+        if (!(frequencies >> marker >> frequency_position) || marker != '.' || frequency_position != position)
+            throw std::runtime_error("Mismatched quality profile frequency row");
+        std::vector<unsigned long long> counts;
+        std::string token;
+        while (frequencies >> token) {
+            unsigned long long count=0;
+            const auto result=std::from_chars(token.data(),token.data()+token.size(),count);
+            if (result.ec!=std::errc{} || result.ptr!=token.data()+token.size())
+                throw std::runtime_error("Invalid cumulative quality frequencies");
+            counts.push_back(count);
         }
-
-        unsigned long max_cum_freq = cumulative_frequency[cumulative_frequency.size()-1];                 // Total cumulative frequency to be used for normalization later
-        std::map<unsigned int, unsigned short> distribution;                                                
-
-        for(size_t i=0; i<cumulative_frequency.size(); i++){
-            long double normalized_value = static_cast<long double>(cumulative_frequency[i])/max_cum_freq;// Normalize between 0 and 1
-            unsigned int cc = static_cast<unsigned int>(ceil(normalized_value*10000000.0))+1;             // Scale to the range 0-10000000, then add 1 to shift the range to 1-10000001
-            distribution[cc] = quality_score[i];
+        if (counts.size() != values.size() || counts.empty() || counts.back() == 0 || !std::is_sorted(counts.begin(), counts.end()))
+            throw std::runtime_error("Invalid cumulative quality frequencies");
+        QualityCdf distribution;
+        distribution.reserve(values.size());
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            const auto key = static_cast<unsigned int>(std::ceil(static_cast<long double>(counts[i])/counts.back()*10000000.0L))+1;
+            // Keep the first score for an equal quantized key, exactly as
+            // std::map::emplace did. Subsequent entries have zero mass.
+            if (distribution.empty() || distribution.back().first!=key)
+                distribution.emplace_back(key,values[i]);
         }
-        if(distribution.size()>0){
-            quality_distribution_vec.push_back(distribution);
-        }
+        profile.push_back(std::move(distribution));
     }
 }
 //------------------------------------------------------------------------------------------------------------------------
@@ -887,6 +780,7 @@ void make_quality_distribution(std::ifstream& read_quality_file, std::vector<std
 void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
     std::string report_filename = *parameter.get_output_directory()+"/Run_summary_report.txt";
     std::ofstream report_file(report_filename.c_str());
+    if (!report_file) throw std::runtime_error("Cannot open summary report: "+report_filename);
     std::time_t currentTime = std::time(nullptr);                                                         // Get the current system time
     std::string timeString = std::ctime(&currentTime);                                                    // Convert the current time to a string representation
     report_file<<"------------------------------------------------------------------------------------------------------------\n"
@@ -899,11 +793,28 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
     }else{
         report_file<<" The random seed used for this run                                    : "<<parameter.get_random_seed()<<"\n";
     }
-    if(parameter.get_number_of_threads() == 1){
+    const auto& cfg = parameter.get_pipeline_config();
+    report_file << " Sequencing job size (fragments)                                     : " << cfg.fragments_per_job << '\n'
+                << " Segment/work/output queue capacities (0=auto for work/output)        : " << cfg.segment_queue_capacity << '/' << cfg.work_queue_capacity << '/' << cfg.output_queue_capacity << '\n'
+                << " Total phase thread budget (0=legacy worker count)                    : " << cfg.total_thread_budget << '\n'
+                << " SDD reference-backed edit maps                                      : " << (cfg.sdd_edit_maps ? "true" : "false") << '\n'
+                << " MutaGen reference-backed edit maps                                  : " << (cfg.mutation_edit_maps ? "true" : "false") << '\n'
+                << " Segment memory budget (MiB; 0=unlimited)                            : " << cfg.segment_memory_budget_mib << '\n'
+                << " Peak charged segment bytes                                          : " << report_peak_segment_bytes << '\n'
+                << " Peak live segment contexts                                          : " << report_peak_segment_contexts << '\n'
+                << " Segment budget waits                                                : " << report_segment_budget_waits << '\n'
+                << " In-flight block limit (0=auto)                                       : " << cfg.max_inflight_blocks << '\n'
+                << " Gzip compression level                                              : " << cfg.gzip_compression_level << '\n'
+                << " Preserve block order                                                : " << (cfg.preserve_block_order ? "true" : "false") << '\n'
+                << " Maximum fragment attempts                                           : " << cfg.max_attempts_per_fragment << '\n'
+                << " Maximum accepted failed-fragment fraction                           : " << cfg.maximum_fraction_failed_fragments << '\n';
+    if(cfg.total_thread_budget>0) {
+        report_file<<" Active phase thread budget                                           : "<<cfg.total_thread_budget<<'\n';
+    } else if(parameter.get_number_of_threads() == 1){
         report_file<<" Multi-threading option                                               : Disabled\n";
     }else{
         report_file<<" Multi-threading option                                               : Enabled\n"
-                   <<" Number of threads used for the run                                   : "<<parameter.get_number_of_threads()<<"\n";
+                   <<" Number of ART workers (legacy mode; helpers additional)              : "<<parameter.get_number_of_threads()<<"\n";
     }
     report_file<<" The parameter file specified                                         : "<<report_parameterFileName<<"\n\n"
                <<" ------ SDD file information -------\n"
@@ -982,7 +893,7 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         }    
     }else report_file<<" The read generation modality used                                    : Single-end read generation\n";
     
-    int total_reads = std::round(parameter.get_total_read_coverage()*report_ref_seq_length)/parameter.get_read_length();
+    std::int64_t total_reads = std::llround(parameter.get_total_read_coverage()*report_ref_seq_length/parameter.get_read_length());
     report_file<<" Total number of cells in the sample                                  : "<<parameter.get_num_of_cells_in_sample()<<"\n"
                <<" Number of cells randomly sampled from the sample pool for sequencing : "<<parameter.get_num_of_cells_to_sequence()<<"\n"
                <<" Length of the reads simulated                                        : "<<parameter.get_read_length()<<" bp\n";
@@ -993,12 +904,10 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
                    <<" Bin size used for GC bias calculation                                : "<<parameter.get_GC_binSize()<<"\n";
     }else report_file<<" Is the simulation GC biased                                          : No \n";
     report_file<<" Total number reads generated in the NGS simulation (expected)        : "<<total_reads<<"\n";
-    long reads_actually_generated = std::accumulate(report_readsGenerated_perCell.begin(),report_readsGenerated_perCell.end(),0);
-    if(*parameter.get_sequencing_mode() == "bulk"){
-        report_file<<" The number of reads actually generated                               : "<<reads_actually_generated<<"\n";
-    }
+    std::int64_t reads_actually_generated = std::accumulate(report_readsGenerated_perCell.begin(),report_readsGenerated_perCell.end(),std::int64_t{0});
+    report_file<<" The number of reads actually generated                               : "<<reads_actually_generated<<"\n";
     report_file<<" Average number of reads generated per cell (expected)                : "<<total_reads/parameter.get_num_of_cells_to_sequence()<<"\n"
-               <<" Total read coverage obtained                                         : "<<parameter.get_total_read_coverage()<<"\n"
+               <<" Total read coverage requested                                        : "<<parameter.get_total_read_coverage()<<"\n"
                <<" The mean read coverage per cell                                      : "<<parameter.get_total_read_coverage()/parameter.get_num_of_cells_to_sequence()<<"\n";
     if(*parameter.get_coverage_distribution() == "mda"){
         report_file<<" The wholge-genome amplification coverage profile used                : Multiple Displacement Amplification (MDA)\n";
@@ -1044,14 +953,14 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         report_file<<"\n------------------------------------------------------------------------------------------------------------\n"
                    <<"|    Name of the cell sequenced                   |    Percentage read contribution of the cell            |\n"
                    <<"------------------------------------------------------------------------------------------------------------\n";
-        std::map<std::string, int> read_contribution;
+        std::map<std::string, std::int64_t> read_contribution;
         for (size_t i = 0; i < report_cells_sequenced.size(); i++){
             read_contribution[report_cells_sequenced[i]] += report_readsGenerated_perCell[i];
         }
         for (const auto& entry : read_contribution){
             std::string cell_name = entry.first;
             size_t cell_name_size = cell_name.size();
-            double percent_read = (entry.second/static_cast<double>(reads_actually_generated))*100;
+            double percent_read = reads_actually_generated ? (entry.second/static_cast<double>(reads_actually_generated))*100 : 0;
             std::stringstream ss;
             ss << std::fixed << std::setprecision(2) << percent_read;
             std::string truncated_percentRead = ss.str();
@@ -1060,16 +969,22 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         }
         report_file<<"------------------------------------------------------------------------------------------------------------\n";
     }
+    report_file.close();
+    if (!report_file) throw std::runtime_error("Failed writing summary report: "+report_filename);
 }
 //------------------------------------------------------------------------------------------------------------------------
 void report_mutations(const std::string& path, const std::string& data){
     std::ofstream file(path, std::ios::app);
     file << data;
+    file.close();
+    if (!file) throw std::runtime_error("Failed writing mutation report: "+path);
 }
 
 void clearFile(const std::string& filename)
 {
-    std::ofstream(filename, std::ofstream::trunc);
+    std::ofstream file(filename, std::ofstream::trunc);
+    file.close();
+    if (!file) throw std::runtime_error("Failed initializing mutation report: "+filename);
 }
 
 

@@ -1,0 +1,22 @@
+# Standalone C++17 build with no OpenMP dependency. Kept separate from
+# existing downstream Makefiles (their contents can differ between branches).
+CXX ?= g++
+CXXFLAGS ?= -O2
+CPPFLAGS += -Iinclude
+CXXFLAGS += -std=c++17 -pthread
+LDLIBS += -pthread -lz
+OBJDIR ?= objects-native
+SOURCES := $(wildcard source/*.cpp)
+OBJECTS := $(patsubst source/%.cpp,$(OBJDIR)/%.o,$(SOURCES))
+DEPS := $(OBJECTS:.o=.d)
+
+.PHONY: all clean
+all: RadiSeq
+RadiSeq: $(OBJECTS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o $@
+$(OBJDIR)/%.o: source/%.cpp
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+-include $(DEPS)
+clean:
+	rm -rf $(OBJDIR) RadiSeq

@@ -5,7 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <omp.h>
+#include <fstream>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <cctype>
 
 // Default constructor
 NGSsdd::NGSsdd(){
@@ -20,6 +24,7 @@ void NGSsdd::process_sddfile(NGSsdd& SDDdata, NGSParameters& parameter){
 
     // function returns a pointer to a vector holding SDD file paths. Therefore, de-reference the pointer to get the actual vector object
     const std::vector<std::string>& sdd_paths = parameter.get_sddfile_path();                          
+    if(sdd_paths.empty()) throw std::runtime_error("No SDD file paths");
     set_num_of_SDDs(sdd_paths.size());                                                                  // number of SDD files passed
     std::vector<int> exposure_count_vector;                                                             // vector to hold number of exposures from all SDDs
     exposureLine_vec.resize(get_num_of_SDDs());                                                         // vector to hold vectors of line numbers that corresponds to new exposures. It will store one vector for every SDD file
@@ -73,140 +78,49 @@ void NGSsdd::set_num_of_damagedCells_toBuild(int sddValue){
 void NGSsdd::set_expected_dose_gy(std::string* sddField){
     std::vector<std::string> temp_vec;                                                                  // Temporary vector to hold stringToVec function return
     stringToVec(',', sddField, temp_vec);                                                               // Converts comma-seperated sddField to temp_vec
-    expected_dose_gy.push_back(std::stold(temp_vec[1]));                                                // Obtain the dose value and convert string to double
+    if(temp_vec.size()<2) throw std::runtime_error("Missing SDD dose");
+    const double dose=std::stod(temp_vec[1]);
+    if(!std::isfinite(dose)||dose<0) throw std::runtime_error("Invalid SDD expected dose");
+    expected_dose_gy.push_back(dose);                                                // Obtain the dose value and convert string to double
 }
-void NGSsdd::set_chrom_size_bp(std::string* sddField){
-    std::vector<std::string> temp_vec;
-    stringToVec(',', sddField, temp_vec);
-    for(int i=0; i<std::stoi(temp_vec[1]); i++){                                                        // Iterate through each chromosome sizes. temp_vec[1] is the number of chroms
-        if (temp_vec[i+2].back() == ';'){                                                               // Check if the ';' character is at the end. Last entry might have it.
-            temp_vec[i+2].erase(temp_vec[i+2].size() - 1);                                              // Remove the ';' character
-        }
-        chrom_size_bp.push_back(std::stold(temp_vec[i+2])*1e6);                                         // Convert chrom size from Mbp to bp before storing
+void NGSsdd::set_chrom_size_bp(std::string* field) {
+    std::vector<std::string> tokens;
+    stringToVec(',',field,tokens);
+    if(tokens.size()<3) throw std::runtime_error("Missing SDD chromosome sizes");
+    const int count=std::stoi(tokens[1]);
+    if(count<1 || tokens.size()!=static_cast<std::size_t>(count)+2)
+        throw std::runtime_error("SDD chromosome count mismatch");
+    std::vector<long> sizes;
+    for(int i=0;i<count;++i) {
+        const long double bases=std::round(std::stold(tokens[i+2])*1e6L);
+        if(!std::isfinite(bases)||bases<1||bases>std::numeric_limits<long>::max())
+            throw std::runtime_error("Invalid SDD chromosome length");
+        sizes.push_back(static_cast<long>(bases));
     }
+    if(!chrom_size_bp.empty() && sizes!=chrom_size_bp)
+        throw std::runtime_error("Merged SDD files use different chromosome sizes or ordering");
+    chrom_size_bp=std::move(sizes);
 }
-void NGSsdd::set_cell_ploidy_and_chrom_mappping(std::string* sddField){
-    std::vector<std::string> temp_vec;
-    stringToVec(',', sddField, temp_vec);
-    num_chroms = std::stoi(temp_vec[1]);
-    if (temp_vec[2]==temp_vec[3]){                                                                      // It is diploid (same len chrom copy is there) and also the chrom mapping is 1,1,2,2......22,22,X,Y
-        chrom_mapping_type = 1;
-    }else if (temp_vec[2]==temp_vec[(num_chroms/2)+1]){                                                 // It is diploid and the chrom mapping is 1,2,......22,1,2,......22,X,Y
-        chrom_mapping_type = 2;
-    }else{                                                                                              // Haploid
-        chrom_mapping_type = 0;
-    }
+void NGSsdd::set_cell_ploidy_and_chrom_mappping(std::string*) {
+    num_chroms=static_cast<int>(chrom_size_bp.size());
+    // Retain the previous duplicated-autosome mapping convention.
+    if(num_chroms>=2 && chrom_size_bp[0]==chrom_size_bp[1]) chrom_mapping_type=1;
+    else if(num_chroms>=4 && chrom_size_bp[0]==chrom_size_bp[num_chroms/2-1]) chrom_mapping_type=2;
+    else chrom_mapping_type=0;
     set_chrom_end_loc();
 }
-void NGSsdd::set_chrom_end_loc(){
-    long chrom_end = 0;
-    for(size_t i=0; i<chrom_size_bp.size(); i++){
-        chrom_end += chrom_size_bp[i];
-        chrom_end_loc.push_back(chrom_end);                                                             // Store chrom ends as a vector for later use. Includes 0 and end of genome as well.
+void NGSsdd::set_chrom_end_loc() {
+    chrom_end_loc.assign(1,0);
+    long end=0;
+    for(auto length:chrom_size_bp) {
+        if(length>std::numeric_limits<long>::max()-end) throw std::overflow_error("SDD genome length overflow");
+        end+=length;
+        chrom_end_loc.push_back(end);
     }
 }
 void NGSsdd::set_lines_read_sdd(std::streampos sddPos, int sddfilenumber){
     lines_read_sdd[sddfilenumber] = sddPos;                                                             // Update the position in SDD file
 }
-void NGSsdd::init_set_data_holders(int nGroupThreads){
-    original_num_damages.clear();
-    original_num_damages.resize(nGroupThreads);
-    
-    damage_start_loc_vec.clear();
-    damage_start_loc_vec.resize(nGroupThreads);
-    
-    chrom_ID_vec.clear();
-    chrom_ID_vec.resize(nGroupThreads);
-    
-    temp_backbone1_breaks_vec.clear();
-    temp_backbone1_breaks_vec.resize(nGroupThreads);
-    
-    temp_backbone2_breaks_vec.clear();
-    temp_backbone2_breaks_vec.resize(nGroupThreads);
-    
-    temp_basestrand1_damages_vec.clear();
-    temp_basestrand1_damages_vec.resize(nGroupThreads);
-    
-    temp_basestrand2_damages_vec.clear();
-    temp_basestrand2_damages_vec.resize(nGroupThreads);
-    
-    backbone1_break_loc_vec.clear();
-    backbone1_break_loc_vec.resize(nGroupThreads);
-    
-    backbone2_break_loc_vec.clear();
-    backbone2_break_loc_vec.resize(nGroupThreads);
-    
-    basestrand1_damage_loc_vec.clear();
-    basestrand1_damage_loc_vec.resize(nGroupThreads);
-    
-    basestrand2_damage_loc_vec.clear();
-    basestrand2_damage_loc_vec.resize(nGroupThreads);
-}
-void NGSsdd::init_set_workThread_data_holders(int groupTID, int nWorkerThreads){
-    damage_start_loc_vec[groupTID].resize(nWorkerThreads);
-    chrom_ID_vec[groupTID].resize(nWorkerThreads);
-    temp_backbone1_breaks_vec[groupTID].resize(nWorkerThreads);
-    temp_backbone2_breaks_vec[groupTID].resize(nWorkerThreads);
-    temp_basestrand1_damages_vec[groupTID].resize(nWorkerThreads);
-    temp_basestrand2_damages_vec[groupTID].resize(nWorkerThreads);
-}
-void NGSsdd::set_all_sdd_data_fields(std::string* sddEntry, int groupTID, int workerTID){               // This function process sdd damage entry line as a whole and passes each field to respective set functions
-    std::vector<std::string> temp_vec;
-    stringToVec(';', sddEntry, temp_vec);
-    set_sddData_field3(&temp_vec[2], groupTID, workerTID);
-    set_sddData_field4(&temp_vec[3], groupTID, workerTID);
-    set_sddData_field7(&temp_vec[6], groupTID, workerTID);
-}
-void NGSsdd::set_sddData_field3(std::string* sddField3, int groupTID, int workerTID){
-    std::vector<std::string> temp_vec;
-    stringToVec(',', sddField3, temp_vec);                                                              // temp_vec[1] is chromosome ID, temp_vec[2] is chromatid ID. 
-    chrom_ID_vec[groupTID][workerTID] = std::stoi(temp_vec[1]);                                         // Store chromosome ID. Chrom ID = 1 for first chromosome. Assuming there is only one chromatid per chromosome for now.  
-}
-void NGSsdd::set_sddData_field4(std::string* sddField4, int groupTID, int workerTID){
-    damage_start_loc_vec[groupTID][workerTID] = std::stol(*sddField4);
-}
-void NGSsdd::set_sddData_field7(std::string* sddField7, int groupTID, int workerTID){
-    long damage_location{0};                                                                            // Temporary variable will hold the damage location for each damage block in each chromosome
-    int chrom_ID = chrom_ID_vec[groupTID][workerTID];
-    long damage_start_loc = damage_start_loc_vec[groupTID][workerTID];
-    std::vector<std::string> temp_vec1;                                                                 // This temporary vector will hold all damages in a field7. 1 element = 1 damage
-    stringToVec('/', sddField7, temp_vec1);                                                             // Isolate individual damage descriptions 
-    for(size_t i=0; i<temp_vec1.size(); i++){                                                           // Iterate through each damage in a damage block
-        std::vector<int> temp_vec2;                                                                     // This temporary vector will hold one damage at a time. 3 elements corresponding to 3 comma seperated damage description
-        stringToVec(',', &temp_vec1[i], temp_vec2);                                                     
-        if (temp_vec2[2] == 0){continue;}                                                               // Skip the damage if it is a non-damage interaction
-        else{
-            #pragma omp atomic                                                                          // Ensure that the following counter will be updated by only one thread at a time
-            original_num_damages[groupTID]++;                                                           // Count total number of damages in one exposure in one SDD if it is a valid damage
-            switch(temp_vec2[0]){                                                                       // temp_vec2[0] indicate where the damage is: base vs backbone
-                case 1:                                                                                 // Backbone 1
-                    damage_location = chrom_end_loc[chrom_ID-1]+damage_start_loc+(temp_vec2[1]-1);      // damage location = end_loc_of previous chrom+ start_loc_of damage block wrt chrom + (damage location w.r.t damage block - 1). 
-                    temp_backbone1_breaks_vec[groupTID][workerTID].push_back(damage_location);          // 1 is subtracted because damage location w.r.t damage block starts from 1 not 0.
-                    break;
-                case 2:                                                                                 // Base strand 1
-                    
-                    damage_location = chrom_end_loc[chrom_ID-1]+damage_start_loc+(temp_vec2[1]-1);
-                    temp_basestrand1_damages_vec[groupTID][workerTID].push_back(damage_location);
-                    break;
-                case 3:                                                                                 // Base strand 2
-                    damage_location = chrom_end_loc[chrom_ID-1]+damage_start_loc+(temp_vec2[1]-1);
-                    temp_basestrand2_damages_vec[groupTID][workerTID].push_back(damage_location);
-                    break;
-                case 4:                                                                                 // Backbone 2
-                    damage_location = chrom_end_loc[chrom_ID-1]+damage_start_loc+(temp_vec2[1]-1);
-                    temp_backbone2_breaks_vec[groupTID][workerTID].push_back(damage_location);
-                    break;
-            }
-        }
-    }
-}
-//--------------------------------------------------------------------------------------------
-
-
-
-//--------------------------------------------------------------------------------------------
-// get_ functions to return the SDD data variable values
-//--------------------------------------------------------------------------------------------
 int NGSsdd::get_num_of_SDDs(){
     return(num_of_SDDs);
 } 
@@ -240,9 +154,6 @@ long NGSsdd::get_sdd_genome_length(){
 std::vector<std::streampos>* NGSsdd::get_lines_read_sdd(){
     return(&lines_read_sdd);
 }
-int NGSsdd::get_original_num_damages(int groupTID){
-    return(original_num_damages[groupTID]);
-}
 std::streampos NGSsdd::get_exposureLines(int fileNumber, int exposureNumber){
     int vec_size = static_cast<int>(exposureLine_vec[fileNumber].size());
     std::streampos value;
@@ -253,178 +164,95 @@ std::streampos NGSsdd::get_exposureLines(int fileNumber, int exposureNumber){
     }
     return(value);                                                                                      // Return the appropriate element in the fileNumber vector
 }
-//std::vector<long>& NGSsdd::get_DNA_breakPoints(){
-//    return(DNA_breakPoints);
-//}
-std::vector<long>& NGSsdd::get_backbone1_break_loc(int groupTID){
-    return(backbone1_break_loc_vec[groupTID]);
-}
-std::vector<long>& NGSsdd::get_backbone2_break_loc(int groupTID){
-    return(backbone2_break_loc_vec[groupTID]);
-}
-std::vector<long>& NGSsdd::get_basestrand1_damage_loc(int groupTID){
-    return(basestrand1_damage_loc_vec[groupTID]);
-}
-std::vector<long>& NGSsdd::get_basestrand2_damage_loc(int groupTID){
-    return(basestrand2_damage_loc_vec[groupTID]);
-}
-//--------------------------------------------------------------------------------------------
 
 
-
-//--------------------------------------------------------------------------------------------
-// Reset functions to reset already set variables to re-use them
-//--------------------------------------------------------------------------------------------
-void NGSsdd::reset_workThread_data_holders(int groupTID){
-    original_num_damages[groupTID] = 0;                                                                 // resetting the damage number counter to zero
-    damage_start_loc_vec[groupTID].clear();                                                             // empty the damage start location vector of the group
-    chrom_ID_vec[groupTID].clear();                                                                     // empty the chromosome ID vector of the group
+namespace {
+long checked_integer(const std::string& token) {
+    std::size_t used=0;
+    const long value=std::stol(token,&used);
+    while(used<token.size() && std::isspace(static_cast<unsigned char>(token[used]))) ++used;
+    if(used!=token.size()) throw std::runtime_error("Invalid integer in SDD damage record: "+token);
+    return value;
 }
-void NGSsdd::reset_temporary_damage_vecs(int groupTID){                                                 // empty all the temporary vectors before the next SDD
-    temp_backbone1_breaks_vec[groupTID].clear();
-    temp_backbone2_breaks_vec[groupTID].clear();
-    temp_basestrand1_damages_vec[groupTID].clear();
-    temp_basestrand2_damages_vec[groupTID].clear();
 }
-void NGSsdd::reset_permanent_damage_vecs(int groupTID){                                                 // empty all the permanent vectors before the next exposure
-    backbone1_break_loc_vec[groupTID].clear();
-    backbone2_break_loc_vec[groupTID].clear();
-    basestrand1_damage_loc_vec[groupTID].clear();
-    basestrand2_damage_loc_vec[groupTID].clear();
-    //DNA_breakPoints.clear();
-}
-//--------------------------------------------------------------------------------------------
-
-
-
-
-//--------------------------------------------------------------------------------------------
-// This function will read the group thread vector that has multiple worker thread vectors as
-// elements (i.e, [ [],[],[] ] format) and contatenate the worker thread vectors into one to 
-// get a single vector for the group (i.e, [ [] ] format)
-//--------------------------------------------------------------------------------------------
-void NGSsdd::merge_workerThread_vectors(int groupTID){
-    
-    // Process backbone 1 breaks
-    std::vector<long> mergedVector_bb1;                                                                 // Temporary vector to hold the concatenated vector
-    for (const auto& workVector_bb1 : temp_backbone1_breaks_vec[groupTID]){                             // Iterate over each work thread vector in the group thread
-        mergedVector_bb1.insert(mergedVector_bb1.end(), workVector_bb1.begin(), workVector_bb1.end());  // Concatenate the elements of each workVector into the mergedVector
+namespace radiseq {
+void parse_sdd_damage_line(const std::string& line,const std::vector<long>& sizes,SddDamageSet& result) {
+    auto text=line;
+    std::vector<std::string> fields,chrom,hits,parts;
+    stringToVec(';',&text,fields);
+    if(fields.size()<7) throw std::runtime_error("SDD damage record has fewer than seven fields");
+    stringToVec(',',&fields[2],chrom);
+    if(chrom.size()<2) throw std::runtime_error("Missing SDD chromosome identifier");
+    const long chromosome=checked_integer(chrom[1]);
+    if(chromosome<1 || static_cast<std::size_t>(chromosome)>sizes.size())
+        throw std::runtime_error("SDD chromosome identifier outside model");
+    const long start=checked_integer(fields[3]);
+    if(start<0) throw std::runtime_error("Negative SDD damage block coordinate");
+    stringToVec('/',&fields[6],hits);
+    for(auto& hit:hits) {
+        stringToVec(',',&hit,parts);
+        if(parts.size()!=3) throw std::runtime_error("Malformed SDD damage description");
+        const long type=checked_integer(parts[0]),offset=checked_integer(parts[1]),status=checked_integer(parts[2]);
+        if(status==0) continue;
+        if(status<0 || type<1 || type>4 || offset<1 || offset-1>std::numeric_limits<long>::max()-start)
+            throw std::runtime_error("Invalid SDD damage type, status or offset");
+        const long local=start+offset-1;
+        if(local<1 || local>sizes[chromosome-1])
+            throw std::runtime_error("SDD damage coordinate outside model chromosome");
+        result[type-1].emplace_back(static_cast<std::size_t>(chromosome-1),static_cast<std::size_t>(local));
     }
-    temp_backbone1_breaks_vec[groupTID].clear();                                                        // Empty the group vector and remove individual thread vectors
-    temp_backbone1_breaks_vec[groupTID].push_back(mergedVector_bb1);                                    //  Push the concatenated vector into the group vector
-
-    // Process backbone 2 breaks
-    std::vector<long> mergedVector_bb2;                                                                 // Temporary vector to hold the concatenated vector
-    for (const auto& workVector_bb2 : temp_backbone2_breaks_vec[groupTID]){                             // Iterate over each work thread vector in the group thread
-        mergedVector_bb2.insert(mergedVector_bb2.end(), workVector_bb2.begin(), workVector_bb2.end());  // Concatenate the elements of each workVector into the mergedVector
-    }
-    temp_backbone2_breaks_vec[groupTID].clear();                                                        // Empty the group vector and remove individual thread vectors
-    temp_backbone2_breaks_vec[groupTID].push_back(mergedVector_bb2);                                    //  Push the concatenated vector into the group vector
-
-    // Process basestrand 1 breaks
-    std::vector<long> mergedVector_bs1;                                                                 // Temporary vector to hold the concatenated vector
-    for (const auto& workVector_bs1 : temp_basestrand1_damages_vec[groupTID]){                          // Iterate over each work thread vector in the group thread
-        mergedVector_bs1.insert(mergedVector_bs1.end(), workVector_bs1.begin(), workVector_bs1.end());  // Concatenate the elements of each workVector into the mergedVector
-    }
-    temp_basestrand1_damages_vec[groupTID].clear();                                                     // Empty the group vector and remove individual thread vectors
-    temp_basestrand1_damages_vec[groupTID].push_back(mergedVector_bs1);                                 //  Push the concatenated vector into the group vector
-
-    // Process basestrand 2 breaks
-    std::vector<long> mergedVector_bs2;                                                                 // Temporary vector to hold the concatenated vector
-    for (const auto& workVector_bs2 : temp_basestrand2_damages_vec[groupTID]){                          // Iterate over each work thread vector in the group thread
-        mergedVector_bs2.insert(mergedVector_bs2.end(), workVector_bs2.begin(), workVector_bs2.end());  // Concatenate the elements of each workVector into the mergedVector
-    }
-    temp_basestrand2_damages_vec[groupTID].clear();                                                     // Empty the group vector and remove individual thread vectors
-    temp_basestrand2_damages_vec[groupTID].push_back(mergedVector_bs2);                                 //  Push the concatenated vector into the group vector
 }
-//--------------------------------------------------------------------------------------------
-
-
-
-//--------------------------------------------------------------------------------------------
-// This function will determine how many damages should be removed from the total number of 
-// damages obtained in one exposure data of 1 SDD, using the actual dose delivered, if needed. 
-// Then this function will also remove that many damages randomly from the temporary vector 
-// holding the damage locations before pushing back the data to the final damage location vectors. 
-// Final damages vectors will also be sorted.
-//--------------------------------------------------------------------------------------------
-void NGSsdd::adjust_damages_data(int exposure_index, int sdd_index, bool adjust_dose_flag, int groupTID){
-    int num_damages_to_remove{0};                                                                       // temporary counter variable
-    
-    // If adjust_damage_with_actula_dose flag is ON
-    if(adjust_dose_flag){
-        const std::vector<std::vector<double>>& actual_dose = *get_actual_dose_delivered();
-        num_damages_to_remove = std::round(get_original_num_damages(groupTID)*(1 - (get_expected_dose_gy(sdd_index)/(actual_dose[sdd_index][exposure_index]))));
-        // damages to remove = total damages(1-(expected dose/actual dose));
+void thin_sdd_damages(SddDamageSet& damage,double expected,double actual,std::uint32_t seed,
+                      std::size_t exposure,std::size_t file) {
+    if(!std::isfinite(expected)||!std::isfinite(actual)||expected<0||actual<0)
+        throw std::runtime_error("Invalid SDD actual or expected dose");
+    if(actual<=expected) return; // cannot add damages by thinning, including zero/zero
+    std::size_t total=0;
+    for(const auto& group:damage) total+=group.size();
+    const auto requested=std::round(static_cast<long double>(total)*(1-static_cast<long double>(expected)/actual));
+    const auto remove=static_cast<std::size_t>(std::min(static_cast<long double>(total),requested));
+    std::seed_seq ss{seed,static_cast<unsigned>(exposure),static_cast<unsigned>(static_cast<std::uint64_t>(exposure)>>32),
+                       static_cast<unsigned>(file),static_cast<unsigned>(static_cast<std::uint64_t>(file)>>32),0x534444U};
+    std::mt19937 random(ss);
+    // Preserve the old category-uniform, then site-uniform thinning law,
+    // without sharing global RNG 0, rejection loops or vector erase shifts.
+    for(std::size_t i=0;i<remove;++i) {
+        std::array<std::size_t,4> active{};
+        std::size_t count=0;
+        for(std::size_t j=0;j<4;++j) if(!damage[j].empty()) active[count++]=j;
+        auto& group=damage[active[std::uniform_int_distribution<std::size_t>(0,count-1)(random)]];
+        const auto index=std::uniform_int_distribution<std::size_t>(0,group.size()-1)(random);
+        group[index]=group.back();group.pop_back();
     }
-
-    while(num_damages_to_remove>0){
-        //remove damage randomly from one temp vector at random
-        switch (rng::rand_int(1,4,groupTID)){
-            case 1:
-                if(temp_backbone1_breaks_vec[groupTID][0].empty()){continue;}
-                removeAnElement(temp_backbone1_breaks_vec[groupTID][0]);
-                break;
-            case 2: 
-                if(temp_backbone2_breaks_vec[groupTID][0].empty()){continue;}
-                removeAnElement(temp_backbone2_breaks_vec[groupTID][0]);
-                break;
-            case 3:
-                if(temp_basestrand1_damages_vec[groupTID][0].empty()){continue;}
-                removeAnElement(temp_basestrand1_damages_vec[groupTID][0]);
-                break;
-            case 4:
-                if(temp_basestrand2_damages_vec[groupTID][0].empty()){continue;}
-                removeAnElement(temp_basestrand2_damages_vec[groupTID][0]);
-                break;
+}
+}
+radiseq::SddDamageSet NGSsdd::read_exposure(const std::vector<std::string>& paths,
+        std::size_t exposure,bool adjust_dose,std::uint32_t seed) const {
+    radiseq::SddDamageSet result;
+    for(std::size_t file=0;file<paths.size();++file) {
+        std::ifstream input(paths[file],std::ios::binary);
+        if(!input) throw std::runtime_error("Cannot read SDD: "+paths[file]);
+        const auto begin=exposureLine_vec.at(file).at(exposure),end=exposureLine_vec.at(file).at(exposure+1);
+        input.seekg(begin);
+        if(!input || begin<0 || end<begin) throw std::runtime_error("Invalid SDD exposure range");
+        radiseq::SddDamageSet part;
+        std::string line;
+        while(input && input.tellg()>=0 && input.tellg()<end && std::getline(input,line)) {
+            if(line.find_first_not_of(" \t\r")==std::string::npos) continue;
+            try {radiseq::parse_sdd_damage_line(line,chrom_size_bp,part);}
+            catch(const std::exception& e) {
+                throw std::runtime_error(paths[file]+" exposure "+std::to_string(exposure+1)+": "+e.what());
+            }
         }
-        num_damages_to_remove--;
+        if(input.bad()) throw std::runtime_error("Error reading SDD exposure");
+        if(adjust_dose) radiseq::thin_sdd_damages(part,expected_dose_gy.at(file),
+                                                   actual_dose_delivered.at(file).at(exposure),seed,exposure,file);
+        for(std::size_t k=0;k<4;++k)
+            result[k].insert(result[k].end(),part[k].begin(),part[k].end());
     }
-    
-    // finally push-back one element at a time to the final damage location vectors
-    // destination.insert(destination.end(), source.begin(), source.end());
-    backbone1_break_loc_vec[groupTID].insert(backbone1_break_loc_vec[groupTID].end(), temp_backbone1_breaks_vec[groupTID][0].begin(), temp_backbone1_breaks_vec[groupTID][0].end());
-    backbone2_break_loc_vec[groupTID].insert(backbone2_break_loc_vec[groupTID].end(), temp_backbone2_breaks_vec[groupTID][0].begin(), temp_backbone2_breaks_vec[groupTID][0].end());
-    basestrand1_damage_loc_vec[groupTID].insert(basestrand1_damage_loc_vec[groupTID].end(), temp_basestrand1_damages_vec[groupTID][0].begin(), temp_basestrand1_damages_vec[groupTID][0].end());
-    basestrand2_damage_loc_vec[groupTID].insert(basestrand2_damage_loc_vec[groupTID].end(), temp_basestrand2_damages_vec[groupTID][0].begin(), temp_basestrand2_damages_vec[groupTID][0].end());
-    
-    // Sort the damage locations stored, in ascending order and remove duplicate damages coming from multiple SDDs.
-    sortNremoveDuplicates_inVector(backbone1_break_loc_vec[groupTID]);
-    sortNremoveDuplicates_inVector(backbone2_break_loc_vec[groupTID]);
-    sortNremoveDuplicates_inVector(basestrand1_damage_loc_vec[groupTID]);
-    sortNremoveDuplicates_inVector(basestrand2_damage_loc_vec[groupTID]);
+    for(auto& sites:result) {
+        std::sort(sites.begin(),sites.end());
+        sites.erase(std::unique(sites.begin(),sites.end()),sites.end());
+    }
+    return result;
 }
-//--------------------------------------------------------------------------------------------
-
-
-
-//--------------------------------------------------------------------------------------------
-// Function to find the double-strand break (DSBs) locations, which are calculated as the mid
-// point of two SSBs on opposite backbones and if they are within the DSB threshold provided, 
-// and if they are on a single chromosome. Then remove backbone breaks contributed to the DSB
-// from the list of backbone breaks. 
-//--------------------------------------------------------------------------------------------
-/* void NGSsdd::find_DNA_breakPoints(int DSBthreshold){
-    std::vector<long>::iterator site1 = backbone1_break_loc.begin();
-	std::vector<long>::iterator site2 = backbone2_break_loc.begin();
-    // Proceed until have completely processed SSBs in either backbone
-    while (site1 != backbone1_break_loc.end() && site2 != backbone2_break_loc.end()){
-        int siteDiff = *site1 - *site2;                                                                 // separation in number of bp
-		bool isDSB{0};                                                                                  // initiating with zero
-        
-        if(abs(siteDiff) <= DSBthreshold){                                                              // if the seperation is within threshold, then
-            isDSB = is_nums_in_same_interval(*get_chrom_end_loc(), *site1, *site2);                     // check if these damages are on the same chromosome
-        }
-
-        if(isDSB){
-            DNA_breakPoints.push_back(*site2+(std::round(siteDiff/2)));                                 // siteDiff will be -ve if site2>site1
-            site1 = backbone1_break_loc.erase(site1);                                                   // remove the site if it's part of a DSB
-            site2 = backbone2_break_loc.erase(site2);                                                   // next site will be assigned to site2 after erasing the old site2
-        }else{
-            if (siteDiff>0){site2++;}                                                                   // if site1 is after site2; update site2
-            else if (siteDiff<0){site1++;}                                                              // if site1 is before site2; update site1
-        }
-    }
-    sortNremoveDuplicates_inVector(DNA_breakPoints);                                                    // sort and remove duplicates from DNA breakpoints if there is any
-} */
-//--------------------------------------------------------------------------------------------

@@ -27,8 +27,18 @@ void removeAnElement(std::vector<T>&);                                       // 
 bool is_nums_in_same_interval(const std::vector<long>&, int, int);           // Function is used to check if opposite SSBs are on same chromosome
 void sortNremoveDuplicates_inVector(std::vector<long>&);                     // Function will sort() and remove duplicates from any long vector passed
 void remove_directory(const std::string&);                                   // Function to remove a non-empty directory and its contents
-void checkStorageSize(NGSParameters&, NGSsdd&, long);                        // Function to check if the storage size avaialable is enough to run this
-                                                                             // program with the given parameters and requriements
+// All sizes are additional bytes, relative to the current free space.
+struct StorageEstimate {
+    long long required_scratch = 0; // known mmap reservation
+    long long estimated_mutated_fasta = 0;
+    long long estimated_reads = 0;
+    long long estimated_fastq = 0; // raw-equivalent estimate, not a gzip prediction
+};
+StorageEstimate estimateStorage(long long template_bytes, int damaged_cells,
+    int mutated_cells, long double read_target, int read_length);
+void checkStorageSize(const std::string& directory, const StorageEstimate&, const std::string& phase);
+long long estimateReadCount(double coverage, long double genome_bases,
+    int read_length, bool paired, bool bulk, std::size_t records=0);
 
 std::string formatBytes(long long);                                          // Function to convert bytes into human readable format (Kb, Mb, Gb etc.)
 void compressStringData(const std::string&, std::string&);                   // Function to compress the string data passed
