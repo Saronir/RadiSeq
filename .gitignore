@@ -11,3 +11,47 @@ radiSeq
 /integration-results/
 __pycache__/
 *.pyc
+
+# Sequencing output
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+
+# Alignment output
+*.sam
+*.bam
+*.bai
+*.cram
+*.crai
+
+# Bioinformatics indexes
+*.bt2
+*.bt2l
+*.fai
+*.csi
+*.tbi
+*.mmi
+*.amb
+*.ann
+*.bwt
+*.pac
+*.sa
+
+# Generated variant calls
+/example_test/analysis/**/*.vcf*
+/test/analysis/**/*.vcf*
+/test_large/analysis/**/*.vcf*
+
+# Generated simulation output
+/example_test/output/
+/test/output/
+/test_large/output/
+
+# Generated genomes
+/test/contig2_mutated.fa
+/test_large/synthetic_genome.fa
+
+# OS metadata
+*Zone.Identifier
+
