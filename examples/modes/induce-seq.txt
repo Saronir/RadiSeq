@@ -1,0 +1,20 @@
+# DSB-end sequencing from SDD data. No whole-genome coverage target.
+sequencing_protocol = INDUCE
+enable_sdd_damage = True
+enable_mutagen = False
+sddFilePath = /path/to/damage.sdd
+reference_genome_FASTAfile = /path/to/reference.fa
+output_directory_path = ./induce_output
+number_of_cells_in_sample = 4
+number_of_cells_to_sequence = 4
+illumina_sequencer = NovaSeq6000
+read_length = 150
+do_paired_end_sequencing = False
+generate_reads = True
+output_dsbs = True
+output_sequenced_dsbs = True
+DSB_threshold_in_bp = 10
+probability_of_sequencing_multiplier = 0.2
+random_seed = 424242
+total_thread_budget = 8
+make_summary_report = True

@@ -10,9 +10,48 @@
 #include <random>
 #include <stdexcept>
 #include <cctype>
+#include <set>
 
 // Default constructor
-NGSsdd::NGSsdd(){
+NGSsdd::NGSsdd(): num_of_SDDs(0),num_of_exposures(0),num_of_damagedCells_toBuild(0),num_chroms(0) {}
+
+// Read only FASTA metadata; the reference template builder loads sequence later.
+void NGSsdd::initialize_reference_layout(NGSParameters& p) {
+    const auto& mode=p.get_simulation_mode();
+    std::ifstream in(*p.get_reference_genome());
+    if(!in) throw std::runtime_error("Cannot open reference FASTA");
+    std::vector<long> sizes;
+    std::set<std::string> ids;
+    std::string line;
+    for(;std::getline(in,line);) {
+        if(!line.empty() && line.front()=='>') {
+            const auto start=line.find_first_not_of(" \t\r",1);
+            if(start==std::string::npos) throw std::runtime_error("Empty FASTA identifier");
+            const auto id=line.substr(start,line.find_first_of(" \t\r",start)-start);
+            if(!ids.insert(id).second) throw std::runtime_error("Duplicate FASTA identifier: "+id);
+            sizes.push_back(0);
+        } else for(unsigned char c:line) {
+            if(std::isspace(c)) continue;
+            if(sizes.empty() || !std::isalpha(c)) throw std::runtime_error("Invalid FASTA sequence or missing header");
+            if(sizes.back()==std::numeric_limits<long>::max()) throw std::overflow_error("FASTA length overflow");
+            ++sizes.back();
+        }
+    }
+    if(in.bad() || sizes.empty() || std::find(sizes.begin(),sizes.end(),0)!=sizes.end())
+        throw std::runtime_error("Invalid or empty reference FASTA record");
+    if(sizes.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()/2)) throw std::runtime_error("Too many FASTA records");
+    const auto unpaired=static_cast<std::size_t>(mode.unpaired_chromosomes);
+    if(mode.ploidy=="haploid") {chrom_mapping_type=0;chrom_size_bp=sizes;}
+    else {
+        if(unpaired>=sizes.size()) throw std::invalid_argument("Diploid FASTA requires at least one paired chromosome record");
+        const auto paired=sizes.size()-unpaired;
+        chrom_mapping_type=mode.chromosome_order=="paired"?1:2;
+        if(chrom_mapping_type==1) for(std::size_t i=0;i<paired;++i) {chrom_size_bp.push_back(sizes[i]);chrom_size_bp.push_back(sizes[i]);}
+        else for(int copy=0;copy<2;++copy) chrom_size_bp.insert(chrom_size_bp.end(),sizes.begin(),sizes.begin()+paired);
+        chrom_size_bp.insert(chrom_size_bp.end(),sizes.begin()+paired,sizes.end());
+    }
+    num_chroms=static_cast<int>(chrom_size_bp.size());
+    set_chrom_end_loc();
 }
 
 

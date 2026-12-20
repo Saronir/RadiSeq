@@ -4,7 +4,7 @@ CXX ?= g++
 CXXFLAGS ?= -O2
 CPPFLAGS += -Iinclude
 CXXFLAGS += -std=c++17 -pthread
-LDLIBS += -pthread -lz
+LDLIBS += -pthread -lz -lcrypto
 OBJDIR ?= objects-native
 SOURCES := $(wildcard source/*.cpp)
 OBJECTS := $(patsubst source/%.cpp,$(OBJDIR)/%.o,$(SOURCES))

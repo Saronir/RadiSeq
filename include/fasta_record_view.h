@@ -6,6 +6,8 @@
 #include <string_view>
 
 namespace radiseq {
+// FASTA syntax is ASCII; avoid a locale lookup for every base.
+inline constexpr bool fasta_space(unsigned char c) {return c==32 || (c>=9 && c<=13);}
 // Non-owning offsets into the mmap. Count bases before allocating an owned
 // sequence. Match getNextChromSeq_MM(..., keep_empty=true), including embedded
 // whitespace, empty records, and the first whitespace-delimited identifier.
@@ -17,7 +19,7 @@ struct FastaRecordView {
         std::string seq(bases,'\0');
         std::size_t j=0;
         for(std::size_t i=begin;i<end;++i)
-            if(!std::isspace(static_cast<unsigned char>(data[i]))) seq[j++]=data[i];
+            if(!fasta_space(static_cast<unsigned char>(data[i]))) seq[j++]=data[i];
         return seq;
     }
 };
@@ -37,7 +39,7 @@ inline bool next_fasta_record(const char* data,std::size_t size,std::size_t& pos
     // The per-base pass counts non-whitespace, but materialization then needs
     // only a single contiguous copy (no geometric string growth).
     while(pos<size && data[pos]!='>' && data[pos]!='\0') {
-        if(!std::isspace(static_cast<unsigned char>(data[pos]))) {
+        if(!fasta_space(static_cast<unsigned char>(data[pos]))) {
             if(!out.bases) out.begin=pos;
             ++out.bases; out.end=pos+1;
         }

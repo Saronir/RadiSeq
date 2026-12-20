@@ -1,0 +1,20 @@
+# Undamaged WGS on GRCh38 primary chromosomes, XY model.
+# Replace reference path; do not include alt contigs, decoys or MT.
+sequencing_protocol = WGS
+enable_sdd_damage = False
+enable_mutagen = False
+genome_ploidy = diploid
+chromosome_order = paired
+unpaired_chromosomes = 2
+reference_genome_FASTAfile = /path/to/GRCh38-chr1-22-X-Y.fa
+output_directory_path = ./control_wgs_output
+number_of_cells_in_sample = 4
+number_of_cells_to_sequence = 4
+single_or_bulk_sequencing = Single
+illumina_sequencer = NovaSeq6000
+read_length = 150
+do_paired_end_sequencing = True
+total_read_coverage = 0.4 # 0.1x per cell
+random_seed = 424242
+total_thread_budget = 8
+make_summary_report = True

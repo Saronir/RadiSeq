@@ -34,6 +34,7 @@ struct Chromosome_Metadata {
 
 struct Cell_Metadata {
     std::string cell_id;
+    json reference_identity=nullptr;
     std::vector<Chromosome_Metadata> cdata_matrix;
 };
 

@@ -122,3 +122,28 @@ segments and used an incorrect reverse-strand split offset. The corrected
 break path is instead tested against an independent materialized sequence
 oracle, invariant total bases, and exact hash equality between the current
 map and compatibility-FASTA backends and different thread budgets.
+
+
+## INDUCE-seq integration and performance
+
+Build RadiSeq and run `make integration-induce` for independent expected DSB coordinates,
+fragment geometry, read orientations, both diploid chromosome orders, quality encoding,
+cache and no-read modes, SSB filtering, empirical sampling and fixed-seed reproducibility.
+No bioinformatics dependencies are needed for this direct sequence/coordinate oracle.
+
+To compare with the KildeaLab build (revision
+`a1a7cfcce632ef1973bc143bc118b1be573a246e`), run:
+
+```bash
+make integration-induce INDUCE_ARGS="--upstream /path/to/upstream/RadiSeq --upstream-data /path/to/upstream/radiSeqData"
+python3 tests/integration/benchmark_induce_seq.py \
+    --upstream /path/to/upstream/RadiSeq \
+    --upstream-data /path/to/upstream/radiSeqData \
+    --out induce-bench-144M --scale 4000 --dsbs 10000 --cells 4 --threads 4 --repeats 3
+```
+
+The benchmark uses Linux `wait4` peak RSS and CPU, and samples scratch/native threads;
+validates DSB and captured-fragment truth plus read-sequence hashes for every run.
+It is intentionally controlled (one nonzero fragment-length bin, capture probability 1,
+no indels, isolated DSBs in chromosome 1) to avoid conflating scientific fixes and RNG
+differences with resource usage. See [INDUCE-seq changelog](../../docs/induce-seq-changelog.md).

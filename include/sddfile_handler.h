@@ -33,6 +33,7 @@ class NGSsdd{
 
 public:
     NGSsdd();                                                                        // Default constructor
+    void initialize_reference_layout(NGSParameters&);
     void process_sddfile(NGSsdd&, NGSParameters&);                                   // Function to process all the SDD files
 
     void set_num_of_SDDs(int);                                                       // function to set 'num_of_SDDs'

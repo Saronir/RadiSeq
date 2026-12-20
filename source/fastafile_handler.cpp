@@ -126,7 +126,7 @@
         if(nChrms!=0){                                                                                    // If fewer sequences than expected was found in the reference file, then error and exit
             std::cerr<<"\n ERROR: Only "<<chrmCount<<" chromosomse seqences were found in "<<*ref_seqPath<<"\n";
             std::cerr<<" A sequence file with "<<TotalChrms<<" chromosomes arranged in 1,2,3.....X,Y fashion is expected \n";
-            exit(EXIT_FAILURE);
+            throw std::runtime_error("Reference template construction failed");
         }
         writeBatchToFile(batch_buffer, templateFile);                                                     // If there are unwritten data in batch buffer, write that too when the loop ends
         refseqfile.close();
@@ -146,7 +146,7 @@
 // repectively for two copies. Function also returns the total length of the reference sequence
 // in bp. Function will also populate a memory map of the file for easy handling.
 //--------------------------------------------------------------------------------------------
-long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize){
+long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize, int unpaired_chromosomes){
     char* position_in_MM = templateFileMapping;                                                           // Pointer to the current position in the MM as we write. Starts with the pointer to the beginning
     if (position_in_MM == nullptr){return 0;}                                                             // Return if the template file memory map is not valid
     
@@ -174,7 +174,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
                 uppercaseString(chromSeq);                                                                // Change lowercase -> Uppercase
                 double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated for bins of given size
                 chrmCount++;
-                if(nChrms>2){                                                                             // Write according to the mapping 1 pattern
+                if(nChrms>unpaired_chromosomes){                                                                             // Write according to the mapping 1 pattern
                     batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a\n"+chromSeq+"\n");
                     batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b\n"+revComp_chromSeq+"\n");
                     long chromSeqSize = static_cast<long>(chromSeq.size());
@@ -209,7 +209,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
                 uppercaseString(chromSeq);                                                                // Change lowercase -> Uppercase
                 double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
                 chrmCount++;
-                if(nChrms>2){                                                                             // Until all autosomes are done, 
+                if(nChrms>unpaired_chromosomes){                                                                             // Until all autosomes are done,
                     for(int i=0; i<2; i++){                                                               // Write according to the mapping 1 pattern
                         batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
                         batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
@@ -249,7 +249,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
                     uppercaseString(chromSeq);                                                            // Change lowercase -> Uppercase
                     double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);// Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
                     chrmCount++;
-                    if(chrmCount<int(TotalChrms/2)){                                                      // Write the autosomes once in the for loop
+                    if(chrmCount<=(TotalChrms-unpaired_chromosomes)/2){                                                      // Write the autosomes once in the for loop
                         batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
                         batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
                         long chromSeqSize = static_cast<long>(chromSeq.size());
@@ -262,9 +262,9 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
                         chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
                         nChrms--;
                     }
-                    if (chrmCount>=int((TotalChrms/2)-1) && i==0){                                        // Skip the sex chromosomes in the first for loop and write autosomes again 
+                    if (chrmCount>=(TotalChrms-unpaired_chromosomes)/2 && i==0){                                        // Skip the sex chromosomes in the first for loop and write autosomes again
                         break;
-                    }else if(chrmCount>=int(TotalChrms/2) && i>0){                                        // In the second loop, write the sex chromosomes as well
+                    }else if(chrmCount>(TotalChrms-unpaired_chromosomes)/2 && i>0){                                        // In the second loop, write the sex chromosomes as well
                         batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
                         batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
                         long chromSeqSize = static_cast<long>(chromSeq.size());
@@ -287,7 +287,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
     if(nChrms!=0){                                                                                        // If fewer sequences than expected was found in the reference file, then error and exit
         std::cerr<<"\n ERROR: Only "<<chrmCount<<" chromosomse seqences were found in the reference file\n";
         std::cerr<<" A sequence file with "<<TotalChrms<<" chromosomes arranged in 1,2,3.....X,Y fashion is expected \n";
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("Reference template construction failed");
     } 
     munmap(refFileMM, refFileSize);                                                                       // Unmap the reference genome file to avoid memory-leaks
     writeBatchToMMFile(batch_buffer, position_in_MM, templateFileMapping, templateFileSize);              // If there are unwritten data in batch buffer, write that too when the loop ends                 
@@ -1697,6 +1697,7 @@ void write_metadata_without_genome_sequences(
     // Copy only metadata, never the multi-gigabyte genome strings.
     Cell_Metadata metadata_only;
     metadata_only.cell_id = cell.cell_id;
+    metadata_only.reference_identity = cell.reference_identity;
     metadata_only.cdata_matrix.reserve(cell.cdata_matrix.size());
     for (const auto& original : cell.cdata_matrix) {
         Chromosome_Metadata chromosome;
@@ -1795,11 +1796,18 @@ std::vector<double> buildMutatedCellGenome_from_MM(
 
     if (loaded_existing_metadata) {
         cell = input_mutation_file(input_mutations_path);
+        if(cell.reference_identity.is_null()){
+            if(parameters.require_reference_identity())throw std::runtime_error("Legacy mutation JSON lacks reference identity");
+            std::cerr<<"WARNING: legacy mutation JSON lacks reference identity; original reference cannot be verified\n";
+        }else if(cell.reference_identity!=json::parse(parameters.get_reference_identity()))
+            throw std::runtime_error("Mutation replay reference identity mismatch");
     }
     else {
         cell.cell_id = rng::random_id();
         cell.cdata_matrix = mutation_generator(parameters);
     }
+
+    cell.reference_identity=json::parse(parameters.get_reference_identity());
 
     if (cell.cdata_matrix.size() !=
         static_cast<std::size_t>(number_of_chromosomes))

@@ -330,6 +330,7 @@ void to_json(json& j, const Cell_Metadata& data) {
         {"cell id", data.cell_id},
         {"chromosome metadata", data.cdata_matrix}
     };
+    if(!data.reference_identity.is_null()) j["reference_identity"]=data.reference_identity;
 }
 
 void from_json(const json& j, Mutation_Metadata& data) {
@@ -355,5 +356,6 @@ void from_json(const json& j, Chromosome_Metadata& data) {
 
 void from_json(const json& j, Cell_Metadata& data) {
     data.cell_id = j.value("cell id", std::string{});
+    data.reference_identity=j.value("reference_identity",json(nullptr));
     j.at("chromosome metadata").get_to(data.cdata_matrix);
 }

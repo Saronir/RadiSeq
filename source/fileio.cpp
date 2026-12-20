@@ -89,7 +89,7 @@ void readParameterFile(const std::string* paramfile, NGSParameters& parameter){
                     parameter.set_parameters(&parameterName, &parameterValue);
                 }else{                                                                                   // If parameter specified but value is empty, print a error and exit
                     std::cerr<<"\n ERROR: Parameter \""<<parameterName<<"\" cannot be specified with an empty value\n";
-                    exit(EXIT_FAILURE);
+                    throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
                 }
             }
         }
@@ -139,7 +139,7 @@ int countExposuresSDD(const std::string* path, std::vector<std::streampos>& offs
 std::vector<double> readActualDosefile(const std::string* dosefile, int lineCount){
     if(!checkFileExists(dosefile)){
         std::cerr<<"\n ERROR: The dose file provided: "<<*dosefile<<" is invalid\n";
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
     std::ifstream Dfile(*dosefile);                                                                       // Starting an ifstream instance with SDD filename
     std::string line;                                                                                     // Temporary variable to hold each line read
@@ -162,7 +162,7 @@ std::vector<double> readActualDosefile(const std::string* dosefile, int lineCoun
     }
     if(lineCount!=0){                                                                                     // If enough dose values are not present in the file, print error and exit   
         std::cerr<<"\n ERROR: The "<<*dosefile<<" is missing "<<missingEntries<<" more data entries than required \n";
-        exit(EXIT_FAILURE); 
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
     return (vec);                                                                                         // return the vector
 }
@@ -221,7 +221,7 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
             if (!(ss >> length >> count)){
                 std::cerr<<"\n ERROR: The DNA fragment size distribution file provided is not formatted as correctly\n" 
                 <<" Each row in this file is expected to have two values, seperated by a space, that corresponds to the fragment size and normalized count of that fragment respectively\n";
-                exit(EXIT_FAILURE);                                                                     // Exit failure if the file is not formatted correctly
+                throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                     // Exit failure if the file is not formatted correctly
             }
             std::string extra;
             if (length<1 || !std::isfinite(count) || count<0 || (ss>>extra))
@@ -234,7 +234,7 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
 
     if (fragmentDist.empty()){                                                                          // Exit with error if the file is empty
         std::cerr <<"\n ERROR: No data found in the DNA fragment size distribution file\n";
-        exit(EXIT_FAILURE); 
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
 
     std::sort(fragmentDist.begin(), fragmentDist.end());
@@ -288,7 +288,7 @@ namespace {
 void reserve_mapped_space(int fd, std::size_t size) {
     if (size==0 || size>static_cast<std::size_t>(std::numeric_limits<off_t>::max())) {
         std::cerr << "ERROR: invalid mmap reservation size\n";
-        close(fd); exit(EXIT_FAILURE);
+        close(fd); throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
     const int result=posix_fallocate(fd,0,static_cast<off_t>(size));
     if (result==EOPNOTSUPP || result==ENOSYS) {
@@ -296,7 +296,7 @@ void reserve_mapped_space(int fd, std::size_t size) {
                      "free space can change during the run\n";
     } else if (result) {
         std::cerr << "ERROR: mmap storage reservation failed: " << std::strerror(result) << '\n';
-        close(fd); exit(EXIT_FAILURE);
+        close(fd); throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
 }
 }
@@ -305,13 +305,13 @@ char* createMemoryMappedFile(const std::string& filePath, size_t file_size){
     int fileData = open(filePath.c_str(), O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);                                                                                                        
     if (fileData == -1){                                                                                  // If the file cannot be opened
         perror(("\nERROR: Failed to create the file "+filePath+" \n").c_str());
-        exit(EXIT_FAILURE);                                                                               // Exit with an error
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                               // Exit with an error
     }
 
     if (ftruncate(fileData, file_size) == -1){                                                            // Get the file in appropriate size
         perror(("\nERROR: Failed to successfully create the file "+filePath+". \n").c_str());;
         close(fileData);
-        exit(EXIT_FAILURE);                                                                               // If failed, exit with error
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                               // If failed, exit with error
     }
 
     reserve_mapped_space(fileData,file_size);
@@ -321,7 +321,7 @@ char* createMemoryMappedFile(const std::string& filePath, size_t file_size){
     if (mapped_data == MAP_FAILED){                                                                       // If the mapping was unsuccessful
         perror(("\nERROR: Failed to generate the memory map of the file "+filePath+". \n").c_str());;
         close(fileData);
-        exit(EXIT_FAILURE);                                                                               // Exit with error
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                               // Exit with error
     }
 
     close(fileData);                                                                                      // Close the opened file
@@ -340,13 +340,14 @@ char* generateInputFileMemoryMap(const std::string& inFilePath, size_t& inFileSi
     int inFile_fd = open(inFilePath.c_str(), O_RDONLY);                                                   // This is the system call to open the file for read-only
     if (inFile_fd == -1){                                                                                 // Checks if the file open call was unsuccessful. Exit with error if it was.
         perror(("\nERROR: Error opening input file: "+inFilePath+"\n").c_str());
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
 
     struct stat inFile_sb;                                                                                // Struct object to hold the opened file information
     if (fstat(inFile_fd, &inFile_sb) == -1){                                                              // Check if the system call 'fstat' can successfully access the file information
         perror(("\nERROR: Error getting input file information: "+inFilePath+"\n").c_str());
-        exit(EXIT_FAILURE);                                                                               // Exit with error if the file information can't be retrieved
+        close(inFile_fd);
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                               // Exit with error if the file information can't be retrieved
     }
 
     inFileSize = inFile_sb.st_size;                                                                       // Getting the size of the input file
@@ -355,7 +356,7 @@ char* generateInputFileMemoryMap(const std::string& inFilePath, size_t& inFileSi
     if (inFile_data == MAP_FAILED){                                                                       // If memory mapping fails
         perror(("\nERROR: Failed mapping input file to memory: "+inFilePath+"\n").c_str());
         close(inFile_fd);                                                                                 // Close the opened file
-        exit(EXIT_FAILURE);                                                                               // Exit with error
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");                                                                               // Exit with error
     }
     close(inFile_fd);                                                                                     // Close the opened file
 
@@ -373,14 +374,14 @@ char* generateInputFileMemoryMap(const std::string& inFilePath, size_t& inFileSi
 void resizeMemoryMappedFile(char*& mapped_data, int& fileDescriptor, size_t& currentFileSize, size_t newFileSize){
     if (ftruncate(fileDescriptor, newFileSize) == -1){                                                    // Change the size of the physical file in storage to the new size
         perror("\nERROR: Failed to resize the memory-mapped file.\n");                                    // If this cannot be done, exit with error
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
 
     reserve_mapped_space(fileDescriptor,newFileSize);
     char* new_mapped_data = static_cast<char*>(mmap(nullptr, newFileSize, PROT_READ | PROT_WRITE, MAP_SHARED, fileDescriptor, 0));// Map the re-sized file again to a new pointer
     if (new_mapped_data == MAP_FAILED){                                                                   // Exit with an error if this mapping of the new file failed
         perror("\nERROR: Failed to remap the memory-mapped file with a new size.\n");
-        exit(EXIT_FAILURE);
+        throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
     }
 
     munmap(mapped_data, currentFileSize);                                                                 // Unmap the old mapping from RAM
@@ -503,12 +504,12 @@ void writeBatchToMMFile(std::vector<std::string>& batch_buffer, char*& position_
                 if (filePath != "NA") {
                     int fileDescriptor=open(filePath.c_str(),O_RDWR);
                     if (fileDescriptor==-1) {
-                        perror("ERROR: Failed to reopen the file"); exit(EXIT_FAILURE);
+                        perror("ERROR: Failed to reopen the file"); throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
                     }
                     const auto oldFileSize=fileSize;
                     if (offset>std::numeric_limits<std::size_t>::max()-data.size() ||
                         offset+data.size()>std::numeric_limits<std::size_t>::max()-10000000) {
-                        std::cerr<<"ERROR: mmap size overflow\n"; close(fileDescriptor); exit(EXIT_FAILURE);
+                        std::cerr<<"ERROR: mmap size overflow\n"; close(fileDescriptor); throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
                     }
                     const auto newFileSize=offset+data.size()+10000000;
                     resizeMemoryMappedFile(fileMapping,fileDescriptor,fileSize,newFileSize);
@@ -517,7 +518,7 @@ void writeBatchToMMFile(std::vector<std::string>& batch_buffer, char*& position_
                     memset(fileMapping+oldFileSize,' ',fileSize-oldFileSize);
                 }else{
                     std::cerr << "\nError: Insufficient space in memory-mapped file\n";                   // If there is not enough space to write the next set of data and memory map is not asked to be resized, print error and break
-                    exit(EXIT_FAILURE);
+                    throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
                 }
             }
             memcpy(position_in_File, data.c_str(), data.size());                                          // Copy the data from the vector to the memory-mapped file
@@ -793,6 +794,9 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
     }else{
         report_file<<" The random seed used for this run                                    : "<<parameter.get_random_seed()<<"\n";
     }
+    report_file<<"\n"<<parameter.resolved_mode_summary()<<"Selected biological cell IDs (output order):";
+    for(int id:report_selected_cell_ids) report_file<<' '<<id;
+    report_file<<"\n\n";
     const auto& cfg = parameter.get_pipeline_config();
     report_file << " Sequencing job size (fragments)                                     : " << cfg.fragments_per_job << '\n'
                 << " Segment/work/output queue capacities (0=auto for work/output)        : " << cfg.segment_queue_capacity << '/' << cfg.work_queue_capacity << '/' << cfg.output_queue_capacity << '\n'
@@ -820,7 +824,9 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
                <<" ------ SDD file information -------\n"
                <<" Number of cells irradiated in the Monte Carlo Simulation             : "<<SDDdata.get_num_of_exposures()<<"\n";
                    
-    if(parameter.get_merge_damages_from_particles()){
+    if(SDDdata.get_num_of_SDDs()==0) {
+        report_file<<" No SDD supplied; genome layout derived from reference FASTA.\n";
+    } else if(parameter.get_merge_damages_from_particles()){
         report_file<<" Number of SDD files given to merge damages from                      : "<<parameter.get_num_of_particles_to_merge()<<"\n"
                    <<" The names of these SDD files are                                     : ";
         for(int i=0;i<parameter.get_num_of_particles_to_merge();i++){
@@ -861,8 +867,8 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         report_file<<"\n";     
     }else report_file<<" Are the radiation-induced damages adjusted for actual delivered dose : No \n";
 
-    report_file<<" The genome length of the Monte Carlo cell model                      : "<<SDDdata.get_sdd_genome_length()<<" bp\n"
-               <<" Name of the reference genome file used                               : "<<*parameter.get_reference_genome()<<"\n"
+    if(SDDdata.get_num_of_SDDs()>0) report_file<<" The genome length of the Monte Carlo cell model                      : "<<SDDdata.get_sdd_genome_length()<<" bp\n";
+    report_file<<" Name of the reference genome file used                               : "<<*parameter.get_reference_genome()<<"\n"
                <<" The length of the reference genome                                   : "<<report_ref_seq_length<<" bp\n"
                <<" Average GC content of the reference genome                           : "<<report_GC_content*100<<"%\n\n"
                <<" ------ Sequencing information -------\n"
@@ -928,7 +934,7 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
     } 
     
     if(*parameter.get_sequencing_mode() == "single"){
-        report_file<<" The directory where the sequenced FASTQ files are stored             : "<<*parameter.get_output_directory()<<"\n\n"
+        report_file<<" The directory where the sequenced FASTQ files are stored             : "<<parameter.get_final_output_directory()<<"\n\n"
                    <<" ------ Output data information -------\n\n"
                    <<"------------------------------------------------------------------------------------------------------------\n"
                    <<"|    Name of the cell sequenced                   |    Output FASTQ filename                               |\n"
@@ -936,19 +942,19 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
         for(size_t i=0; i<report_cells_sequenced.size(); i++){
             size_t cell_name_size = report_cells_sequenced[i].size();
             report_file<<std::left<<std::setw(50)<<"|    "+report_cells_sequenced[i].erase(cell_name_size-3)<<"|    "
-                       <<std::left<<std::setw(52)<<report_fastq_output[i]+"_R1.fastq.gz"<<"|\n";
+                       <<std::left<<std::setw(52)<<report_fastq_output[i]+(parameter.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq")<<"|\n";
             if(parameter.get_paired_end_sequencing()){
-                report_file<<std::left<<std::setw(50)<<"|    "<<"|    "<<std::left<<std::setw(52)<<report_fastq_output[i]+"_R2.fastq.gz"<<"|\n";
+                report_file<<std::left<<std::setw(50)<<"|    "<<"|    "<<std::left<<std::setw(52)<<report_fastq_output[i]+(parameter.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq")<<"|\n";
             }
             report_file<<"|                                                                                                          |\n";
         }
         report_file<<"------------------------------------------------------------------------------------------------------------\n";
     }else{ 
-        report_file<<" The directory where the sequenced FASTQ files are stored             : "<<*parameter.get_output_directory()<<"\n\n"
+        report_file<<" The directory where the sequenced FASTQ files are stored             : "<<parameter.get_final_output_directory()<<"\n\n"
                    <<" ------ Output data information -------\n\n"
-                   <<" Name of the output FASTQ file                                        : "<<report_fastq_output[0]<<"_R1.fastq.gz";
+                   <<" Name of the output FASTQ file                                        : "<<report_fastq_output[0]<<(parameter.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq");
         if(parameter.get_paired_end_sequencing()){
-            report_file<<", "<<report_fastq_output[0]<<"_R2.fastq.gz";
+            report_file<<", "<<report_fastq_output[0]<<(parameter.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq");
         }
         report_file<<"\n------------------------------------------------------------------------------------------------------------\n"
                    <<"|    Name of the cell sequenced                   |    Percentage read contribution of the cell            |\n"

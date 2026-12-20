@@ -11,6 +11,7 @@ This is a tool to simulate Next Generation Sequencing (NGS) of radiation-exposed
 * [Description](#description)
 * [Features](#features)
 * [Current development build](#current-development-build)
+* [Simulation modes](#simulation-modes)
 * [Installation](#installation)
 * [Input Parameters](#input-parameters)
 * [Use cases](#use-cases)
@@ -37,6 +38,7 @@ Use RadiSeq to computationally simulate whole genome DNA sequencing of radiation
 * Multi-threading via a shared native C++ worker pool (no OpenMP required)
 * Option to switch between single-cell and bulk-cell sequencing
 * Option to perform single-end and paired-end sequencing
+* Optional INDUCE-seq simulation of SDD-derived double-strand break end capture
 * 6 built-in Illumina sequencers to choose from with an option to specify custom Illumina sequencer
 * Option to model specific DNA fragmentation distribution
 * Options to include GC bias model and Multiple Displacement Amplification model
@@ -53,6 +55,8 @@ make -j4
 export RADISEQ_DATA_DIR="$PWD/radiSeqData"
 make test
 make integration-replay
+make integration-induce
+make integration-modes
 make integration-simulation
 # Full BWA-MEM2 / samtools / bcftools / Delly integration (requires tools):
 make integration-test
@@ -60,14 +64,53 @@ make integration-test
 
 Set `total_thread_budget` to cap whole-run native threads including the main thread (0 preserves the legacy ART worker-count configuration). The default segment context budget is 512 MiB; it is not a whole-process RAM cap. `mutation_edit_maps` and `sdd_edit_maps` default to true. MutaGen generation is opt-in; the example mutation settings are in [MutaGenDelInsParameters.txt](radiSeqData/MutaGenDelInsParameters.txt). Set `input_mutations_path = none` unless replaying a real JSON file.
 
-See the [release changelog](docs/native-sdd-changelog.md), [reference/edit-map changes](docs/reference-edit-map-changelog.md), [queue/allocation changes](docs/queue-allocation-changelog.md), [validation/performance changes](docs/validation-performance-changelog.md), [hardening changes](docs/hardening-changelog.md), and [integration test instructions](tests/integration/README.md) for benchmarks, configuration, validation and scientific compatibility notes. Historical SDD strand-break segmentation and seed-level dose-thinning outputs can change because correctness defects were repaired. Full external caller and GRCh38-scale validation remain outstanding.
+See the [release changelog](docs/native-sdd-changelog.md), [reference/edit-map changes](docs/reference-edit-map-changelog.md), [queue/allocation changes](docs/queue-allocation-changelog.md), [validation/performance changes](docs/validation-performance-changelog.md), [hardening changes](docs/hardening-changelog.md), and [integration test instructions](tests/integration/README.md) for benchmarks, configuration, validation and scientific compatibility notes. Historical SDD strand-break segmentation and seed-level dose-thinning outputs can change because correctness defects were repaired. See [release safety and migration](docs/release-safety.md) for output transactions, reference identity, chromosome checks and compatibility notes. Full external caller validation and GRCh38 testing of the latest release candidate remain release gates.
+
+## Simulation modes
+
+The sequencing protocol and the biological model are separate choices. Set the three switches explicitly in new parameter files; legacy files using `induce_seq` or implicit SDD/MutaGen activation remain supported when unambiguous.
+
+| Mode | `sequencing_protocol` | `enable_sdd_damage` | `enable_mutagen` |
+|---|---|---|---|
+| [Control WGS](examples/modes/control-wgs.txt) | WGS | False | False |
+| [SDD WGS](examples/modes/sdd-wgs.txt) | WGS | True | False |
+| [MutaGen generation](examples/modes/mutagen-wgs.txt) | WGS | False | True |
+| [MutaGen replay](examples/modes/mutagen-replay.txt) | WGS | False | True |
+| [INDUCE-seq](examples/modes/induce-seq.txt) | INDUCE | True | False |
+| [INDUCE-seq truth only](examples/modes/induce-truth-only.txt) | INDUCE | True | False |
+
+No SDD or dummy SDD is required in standalone control/MutaGen runs. Specify `genome_ploidy = haploid` or `diploid`; diploid inputs can use `chromosome_order = paired` (default) or `grouped`, with the last `unpaired_chromosomes` FASTA records included once (default 0; use 2 for a human XY reference). The FASTA must contain only the desired chromosome records in the intended order. For an SDD-based run, chromosome layout comes from the SDD header instead. Unsupported combinations, including simultaneous SDD damage and MutaGen, fail with an explanation rather than silently ignoring one model. See [mode configuration and migration](docs/simulation-modes.md) for examples and details.
+
+## INDUCE-seq (SDD-directed DSB-end capture)
+
+Enable the alternative protocol with `sequencing_protocol = INDUCE`, `enable_sdd_damage = True` and `enable_mutagen = False` (legacy `induce_seq = True` remains accepted). It simulates capture of double-strand break ends, not random whole-genome coverage. It emits single-end reads and optional per-exposure DSB/fragment truth CSVs; MutaGen injection/replay remains a separate protocol. WGS remains the default sequencing protocol.
+
+```ini
+sequencing_protocol = INDUCE
+enable_sdd_damage = True
+enable_mutagen = False
+sddFilePath = /path/to/damage.sdd
+reference_genome_FASTAfile = /path/to/reference.fa
+output_directory_path = ./induce_output
+number_of_cells_in_sample = 4
+number_of_cells_to_sequence = 4
+total_thread_budget = 8
+random_seed = 424242
+generate_reads = True
+output_dsbs = True
+output_sequenced_dsbs = True
+```
+
+The default fragment-length and capture-probability tables are bundled. Set `induce_seq_parameters_path` to an optional separate parameter file, or put the INDUCE-specific settings in your main file. Set `generate_reads = False` to work directly from SDD coordinates without a genome FASTA or quality profiles. For repeated simulations on the same reference, set `induce_seq_genome_fasta_path` to a persistent normalized reference cache. Persistent caches require a matching `.radiseq.json` SHA-256 sidecar; use a new cache path to rebuild old unbound caches. Use a new output directory for each run. The completion manifest is published only after the outputs are closed and synchronized.
+
+See [INDUCE-seq changelog, parameters, validation and benchmark](docs/induce-seq-changelog.md) for the model, intentional corrections relative to upstream, reproducible commands and remaining validation work. The group-repository integration is based on the INDUCE-seq implementation from KildeaLab/RadiSeq revision `a1a7cfcce632ef1973bc143bc118b1be573a246e`.
 
 ## Installation
 ### Prerequisites
 
 * Compiler: Should support C++17 or above
 * OS: Unix-like systems (e.g.: Linux, macOS)
-* GNU Make, POSIX threads, and zlib development headers (e.g. `zlib1g-dev` on Ubuntu)
+* GNU Make, POSIX threads, zlib and OpenSSL libcrypto development headers (Ubuntu: `sudo apt install build-essential zlib1g-dev libssl-dev`).
 
 **Note**: This application was developed on Rocky Linux 8.9.
 
@@ -108,11 +151,17 @@ The RadiSeqProfiler program can be used to generate error profiles of custom Ill
 
 The user should specify all the input parameters for the simulation in a parameter text(.txt) file. Users can make any text file a parameter file with a filename
 of their choosing, as long as the contents of the file are formatted in a specified parameter name and value pair. Input values can be given in the format:
-`Parameter Name = Parameter Value   #comment`. The list of all acceptable parameter names is given in the table below. All the parameters are optional except the path to the SDD file. 
+`Parameter Name = Parameter Value   #comment`. The list of all acceptable parameter names is given in the table below. The required inputs depend on the simulation mode: SDD-based modes require `sddFilePath`, while standalone WGS requires `genome_ploidy` and a suitable reference.
 
 | Parameter name | Description | Parameter value |
 |----------|------------|------------|
-| sddFilePath | Complete path to the SDD file(s) | Comma separated list of paths (string) |
+| sequencing_protocol | Select whole-genome or DSB-end sequencing | WGS or INDUCE |
+| enable_sdd_damage | Apply SDD damage; requires an SDD file | True or False |
+| enable_mutagen | Enable mutation generation or replay | True or False |
+| genome_ploidy | Required for SDD-free runs; layout is inferred from FASTA records | haploid or diploid |
+| chromosome_order | Diploid copy order | paired (default) or grouped |
+| unpaired_chromosomes | Number of final FASTA records included once in diploid mode | Nonnegative integer (default 0) |
+| sddFilePath | Required for SDD damage; optional legacy zero-exposure SDD for layout | Comma separated paths or none |
 | merge_damages_from_multiple_particles | Flag to indicate if the user wishes to define a single genome by combining damages from multiple SDD files | 'True' or 'False' |
 | number_of_particles_to_merge | Number of SDD files from individual primary simulations to combine | Number (integer) |
 | primary_particles_simulated | Names of primary particles that introduced the damages that are going to be combined into a single genome | Comma-separated list of names  (strings) |
@@ -146,7 +195,10 @@ of their choosing, as long as the contents of the file are formatted in a specif
 | output_directory_path | Complete path to the directory where the output fastq files and the run summary file should be stored | Path to directory (string) |
 | output_FASTQ_filename_prefix | Prefix for the sequenced output FASTQ file (omit file extension) | String |
 | make_summary_report | Flag to indicate if the user wishes to generate a summary report file at the end of run | 'True' or 'False' |
-| random_seed | Seed number for the random number generator to be initialized with a fixed seed. A default value of 0 indicates that the system will automatically generate random seeds completely random | Number (integer) |
+| random_seed | Fixed RNG seed; 0 generates and records a single nonzero effective seed in `simulation_manifest.json` for replay | Number (integer) |
+| compress_output | gzip FASTQ (`True`, default) or plain FASTQ (`False`), in WGS and INDUCE-seq | Boolean |
+| sdd_reference_length_policy | `tolerance` (legacy allowance applied to every chromosome) or `exact` (identical chromosome lengths/counts) | String |
+| require_reference_identity | Reject unbound legacy MutaGen replay JSON rather than allowing it with a warning | Boolean |
 | number_of_threads | Number of threads to be used for a multithreaded run. Default value is 1 | Number (integer) |
 
 
@@ -161,7 +213,7 @@ If a single-cell MC model is irradiated with two different radiation qualities (
 Monte Carlo simulation of cell irradiation may deliver a higher dose to the cell model than what is specified in the irradiation simulation since the dose each radiation track will deposit is descrete. This phenomenon is more prenounced when the irradiated dose is small. However, RadiSeq provides the option for the user to compensate for additional dose and for that the user can set the input parameter flag 'adjust_damages_with_actual_dose'. However, if the flag is set to be 'true', then the user must also provide the path to a text file that has the information about the actual dose that was delivered as the input parameter: 'actual_dose_delivered_data'. For example, if you have an SDD file with 100 repeated irradiations that were supposed to deliver 1 Gy dose in each irradiation but exceeded this value, then you can compensate for this by providing a text file with 100 rows of data (each row corresponding to the actual dose delivered in the respective repeated irradiation).
 
 ### 3. Simulating sequencing of sham-irradiated control samples
-RadiSeq expect an SDD file as a required paramter in every simulation. And that is true even if the user wishes to simulate sequencing of un-irradiated/sham-irradiated cell samples. The way around to perform such simulation is to use a dummy SDD file with the header data corresponding to the cell model but with empty data fields. A sham-irradiated human cell sample generated using the NICE model can be obtained from `./radiSeqData/SDDOutput_0GY.txt`.
+Use [standalone control WGS](examples/modes/control-wgs.txt) with both biological models disabled and a FASTA-derived chromosome layout. Existing zero-exposure SDD files remain supported for legacy configurations that use the SDD header to define chromosome organization.
 
 ### 4. Simulating an Illumina sequencer that is not in the in-built sequencer list
 RadiSeq comes with 6 Illumina sequencer models built-in. It also has the capability to extend this if the user wishes to simulate other Illumina sequencers with the 'Custom' option for the input parameter: 'illumina_sequencer'. However, user will have to provide their own read quality profiles for the sequencer they want to simulate. The paths to the files containing the read quality profile of read 1 and read 2 (if paired-end sequencing) is expected for the parameters 'custom_read1_quality_profile_path' and 'custom_read2_quality_profile_path' respectively. The [ART_profiler_illumina tool](https://www.niehs.nih.gov/research/resources/software/biostatistics/art/index.cfm) from the ART toolkit can be used to generate compatible quality profiles.
@@ -192,3 +244,13 @@ To learn more about the ART toolkit:
 
 
 
+
+## Automated scientific validation and performance reports
+
+The release-safety build includes an additional synthetic validation suite for SDD WGS, standalone MutaGen, and INDUCE-seq, with a matched negative control, optional BWA/samtools alignment and bcftools/Delly mutation calling, resource metrics and static HTML/Markdown reports. See [validation suite guide](tests/validation/README.md).
+
+```sh
+make validation-suite VALIDATION_ARGS='--out integration-results/quick --threads 4 --sweep 1,2,8'
+```
+
+For release testing, add `--profile standard --bio full --regression` after installing the validation environment. The default quick suite is simulation-only; it is not a downstream bioinformatics pass.

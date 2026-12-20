@@ -7,7 +7,7 @@
 #include "genome_edit_map.h"
 
 //long buildUndamagedGenomeTemplate(const std::string&, int, int, const std::string*);
-long buildUndamagedGenomeTemplate_MM(char*, std::size_t, int, int, const std::string*, std::vector<double>&, double*, int);
+long buildUndamagedGenomeTemplate_MM(char*, std::size_t, int, int, const std::string*, std::vector<double>&, double*, int, int unpaired_chromosomes=2);
 double getReverseComplementarySeq(const std::string&, std::string&, int GC_binSize=0, std::size_t* known_bases=nullptr);                               // GC_binSize is optional
 //int buildDamagedCellGenome(NGSsdd&, const std::string&, const std::string&);
 namespace radiseq {

@@ -31,6 +31,7 @@ public:
     void set_read_error_rates(double, double);
     void initialize_worker_storage(int);
     bool generate_read_with_indel(const radiseq::SegmentContext&, int);
+    void generate_induce_read(std::string fragment,const std::string& adapter,int thread);
     void get_read_quality(std::vector<short>&, int, int);
     void add_baseCall_error(std::vector<short>&, int);
     // Fragment distribution is a cumulative weight vector prepared by the caller.

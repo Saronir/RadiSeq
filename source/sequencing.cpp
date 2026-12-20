@@ -1,4 +1,9 @@
 #include "sequencing.h"
+#include "run_integrity.h"
+#include <fstream>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
 #include "art_framework.h"
 #include "bounded_queue.h"
 #include "segment_byte_budget.h"
@@ -46,31 +51,45 @@ public:
     GenomeMapping(const GenomeMapping&) = delete;
 };
 
+// Each writer owns a private partial file. This also protects callers of the
+// sequencing API that do not use the main program's run transaction.
 class FastqWriter {
-    gzFile file;
-    std::string path;
+    gzFile file=nullptr;
+    std::ofstream plain;
+    std::string path,part;
 public:
-    explicit FastqWriter(const std::string& filename,int level)
-        : file(gzopen(filename.c_str(), ("wb"+std::to_string(level)).c_str())), path(filename) {
-        if (!file) throw std::runtime_error("Cannot open FASTQ: " + path);
-        gzbuffer(file, 1024 * 1024);
-    }
-    ~FastqWriter() { if (file) { gzclose(file); std::remove(path.c_str()); } }
-    FastqWriter(const FastqWriter&) = delete;
-    void write(const std::string& record) {
-        if (record.empty()) return;
-        std::size_t offset=0;
-        while (offset < record.size()) {
-            const auto n=static_cast<unsigned>(std::min<std::size_t>(record.size()-offset, 1U<<30));
-            const int written=gzwrite(file, record.data()+offset,n);
-            if (written<=0) throw std::runtime_error("FASTQ compression/write failed");
-            offset+=static_cast<std::size_t>(written);
+    explicit FastqWriter(const std::string& filename,int level,bool compress)
+        : path(filename) {
+        std::string pattern=path+".part.XXXXXX";
+        std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
+        int fd=mkstemp(name.data());
+        if(fd<0)throw std::runtime_error("Cannot create partial FASTQ: "+path);
+        part=name.data();
+        if(compress){
+            file=gzdopen(fd,("wb"+std::to_string(level)).c_str());
+            if(!file){::close(fd);std::remove(part.c_str());throw std::runtime_error("Cannot open FASTQ: "+path);}
+            gzbuffer(file,1024*1024);
+        }else{
+            ::close(fd);plain.open(part,std::ios::binary);
+            if(!plain){std::remove(part.c_str());throw std::runtime_error("Cannot open FASTQ: "+path);}
         }
     }
-    void close() {
-        auto handle = file;
-        file = nullptr;
-        if (gzclose(handle) != Z_OK) { std::remove(path.c_str()); throw std::runtime_error("FASTQ close failed"); }
+    ~FastqWriter(){if(file)gzclose(file);if(plain.is_open())plain.close();if(!part.empty())std::remove(part.c_str());}
+    FastqWriter(const FastqWriter&)=delete;
+    void write(const std::string& record){
+        radiseq::check_interrupted();
+        if(plain.is_open()){plain.write(record.data(),static_cast<std::streamsize>(record.size()));if(!plain)throw std::runtime_error("FASTQ write failed");return;}
+        std::size_t offset=0;while(offset<record.size()){
+            const auto n=static_cast<unsigned>(std::min<std::size_t>(record.size()-offset,1U<<30));
+            const int written=gzwrite(file,record.data()+offset,n);if(written<=0)throw std::runtime_error("FASTQ compression/write failed");offset+=static_cast<std::size_t>(written);
+        }
+    }
+    void close(){
+        if(file){auto handle=file;file=nullptr;if(gzclose(handle)!=Z_OK)throw std::runtime_error("FASTQ close failed");}
+        else{plain.close();if(!plain)throw std::runtime_error("FASTQ close failed");}
+        if(::link(part.c_str(),path.c_str())!=0)throw std::runtime_error("Cannot publish FASTQ without overwriting: "+path+": "+std::strerror(errno));
+        if(std::remove(part.c_str())!=0)throw std::runtime_error("Cannot remove partial FASTQ link: "+part);
+        part.clear();
     }
 };
 
@@ -222,6 +241,7 @@ public:
             const auto estimate=static_cast<std::size_t>(job.count)*(2ULL*p.get_read_length()+96ULL);
             block.r1.reserve(estimate); if (paired) block.r2.reserve(estimate);
             for (Count i=0;i<job.count && !failed.load();++i) {
+                if((i&255)==0)radiseq::check_interrupted();
                 bool success=false;
                 for (int attempt=0;attempt<config.max_attempts_per_fragment && !success && !failed.load();++attempt) {
                     ++block.attempts;
@@ -244,6 +264,7 @@ public:
             std::size_t position=0, record=0, found=0;
             radiseq::FastaRecordView view;
             while (!failed.load()) {
+                radiseq::check_interrupted();
                 const radiseq::GenomeRecord* mapped=nullptr;
                 if(records) {
                     if(record==records->size()) break;
@@ -444,15 +465,16 @@ void single_cell_sequencing(NGSParameters& p, const std::vector<std::string>& ce
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const std::string name = *p.get_output_fastq_filename_prefix() + "_" + std::to_string(i);
         const std::string base = *p.get_output_directory() + "/" + name;
-        FastqWriter r1(base + "_R1.fastq.gz",p.get_pipeline_config().gzip_compression_level);
+        FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
         std::unique_ptr<FastqWriter> r2;
-        if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + "_R2.fastq.gz",p.get_pipeline_config().gzip_compression_level);
+        if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
         std::cout << "\n Sequencing of cell " << i+1 << " is in progress\n";
         const Count count = engine.sequence_cell(cells[i], "", coverage, nullptr, r1, r2.get());
         r1.close(); if (r2) r2->close();
         report_cells_sequenced.push_back(cells[i]);
         report_fastq_output.push_back(name);
         report_readsGenerated_perCell.push_back(count);
+        report_selected_cell_reads.push_back(count);
     }
 }
 
@@ -461,14 +483,15 @@ void bulk_cell_sequencing(NGSParameters& p, const std::vector<std::string>& cell
     SequencingEngine engine(p,genomes,pool);
     const auto allocations = allocate_bulk(p, cells, weights, reference_length, engine.reads_per_fragment());
     const std::string base = *p.get_output_directory() + "/" + *p.get_output_fastq_filename_prefix();
-    FastqWriter r1(base + "_R1.fastq.gz",p.get_pipeline_config().gzip_compression_level);
+    FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
     std::unique_ptr<FastqWriter> r2;
-    if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + "_R2.fastq.gz",p.get_pipeline_config().gzip_compression_level);
+    if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
     for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (allocations[i].empty()) continue;
+        if (allocations[i].empty()){report_selected_cell_reads.push_back(0);continue;}
         const Count count = engine.sequence_cell(cells[i], cell_label(cells[i]) + "_cell" + std::to_string(i) + "_", 0, &allocations[i], r1, r2.get());
         report_cells_sequenced.push_back(cells[i]);
         report_readsGenerated_perCell.push_back(count);
+        report_selected_cell_reads.push_back(count);
     }
     r1.close(); if (r2) r2->close();
     report_fastq_output.push_back(*p.get_output_fastq_filename_prefix());

@@ -18,7 +18,7 @@ actual_dose_delivered_data                  = ""                      # Path to 
                                                                       # One file is expected for each SDD files specified
 
 random_seed                                 = 0                       # Specify the seed number if the RNG needs to be initialized with a fixed seed
-                                                                      # If 0, system will automatically generate random seeds completely random
+                                                                      # If 0, system chooses one effective seed and records it in the manifest
 
 number_of_threads                           = 1                       # Specify the number of  threads you want to use to run the program. Default is 1
 
@@ -115,3 +115,20 @@ mutation_edit_maps = true
 
 # SDD damaged genomes use reference-backed edit maps; false writes equivalent FASTAs.
 sdd_edit_maps = true
+
+# Alternative SDD-driven DSB-end sequencing protocol (single-end).
+# New mode flags are intentionally commented so legacy parameter inference is preserved.
+# sequencing_protocol = WGS
+# enable_sdd_damage = False
+# enable_mutagen = False
+# For SDD-free runs specify genome_ploidy and optionally chromosome_order / unpaired_chromosomes.
+induce_seq = False
+induce_seq_parameters_path = ""
+compress_output = True
+
+# Reference integrity: tolerance preserves legacy model length allowances.
+# exact requires identical chromosome lengths/counts; no trailing FASTA contigs.
+sdd_reference_length_policy = tolerance
+# Legacy mutation JSON without reference identity is permitted with a warning.
+# Set True to require reference identity on every replay.
+require_reference_identity = False

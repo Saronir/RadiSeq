@@ -1,0 +1,16 @@
+# DSB-end capture analysis without FASTA/FASTQ or sequencing quality profiles.
+sequencing_protocol = INDUCE
+enable_sdd_damage = True
+enable_mutagen = False
+sddFilePath = /path/to/damage.sdd
+output_directory_path = ./induce_truth_output
+number_of_cells_in_sample = 4
+number_of_cells_to_sequence = 4
+generate_reads = False
+output_dsbs = True
+output_sequenced_dsbs = True
+DSB_threshold_in_bp = 10
+probability_of_sequencing_multiplier = 0.2
+random_seed = 424242
+total_thread_budget = 8
+make_summary_report = True

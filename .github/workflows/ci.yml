@@ -1,0 +1,51 @@
+name: RadiSeq regression
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {compiler: g++, flags: '-O2 -std=c++17 -pthread', linker: ''}
+          - {compiler: clang++, flags: '-O2 -std=c++17 -pthread', linker: ''}
+          - {compiler: g++, flags: '-O1 -g -std=c++17 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer', linker: '-fsanitize=address,undefined'}
+          - {compiler: g++, flags: '-O1 -g -std=c++17 -pthread -fsanitize=thread -fno-omit-frame-pointer', linker: '-fsanitize=thread'}
+    env:
+      CXX: ${{ matrix.compiler }}
+      CXXFLAGS: ${{ matrix.flags }}
+      LDFLAGS: ${{ matrix.linker }}
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      TSAN_OPTIONS: halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++ clang make zlib1g-dev libssl-dev python3
+      - run: make -j2
+      - run: make test
+      - run: make integration-modes integration-replay integration-induce integration-safety
+      - run: make integration-simulation INTEGRATION_ARGS="--coverage 1 --low-coverage 0.1 --threads 4"
+  scientific-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++ make zlib1g-dev libssl-dev python3 python3-matplotlib python3-numpy python3-psutil time
+      - run: make -j2
+      - run: make validation-diagnostics-test
+      - run: make validation-suite VALIDATION_ARGS="--out integration-results/ci-science --profile quick --threads 2 --sweep 1 --max-rss-gib 4 --min-free-gib 1 --min-available-gib 1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scientific-smoke-report
+          if-no-files-found: warn
+          path: |
+            integration-results/ci-science/REPORT.*
+            integration-results/ci-science/report.json
+            integration-results/ci-science/*.tsv
+            integration-results/ci-science/fixture.json
+            integration-results/ci-science/plots/
+            integration-results/ci-science/runs/**/radiseq.log*

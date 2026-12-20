@@ -155,6 +155,27 @@ void ART::read_maker(const std::string& templ, int thread) {
     while (output.size() < static_cast<std::size_t>(read_length)) output.push_back(templ[source++]);
 }
 
+// INDUCE-seq anchors reads at a DSB end rather than sampling a random start.
+// Read through the P7 adapter when necessary; a short template produces a
+// shorter read, never an out-of-bounds access. The WGS path is unchanged.
+void ART::generate_induce_read(std::string fragment,const std::string& adapter,int thread) {
+    int change=make_indel_map(thread,false);
+    if(fragment.size()<static_cast<std::size_t>(read_length-change)) {
+        for(char c:adapter) fragment.push_back(c=='I'?"ACGT"[rng::rand_int(0,3,thread)]:c);
+        if(fragment.size()<static_cast<std::size_t>(read_length-change)) change=make_indel_map(thread,true);
+    }
+    if(fragment.size()>=static_cast<std::size_t>(read_length-change)) {read_maker(fragment,thread);return;}
+    auto& out=read_seq_vec[thread];out.clear();out.reserve(read_length);
+    const auto& events=indel_map_vec[thread]; std::size_t src=0;
+    for(int col=0;col<read_length;++col) {
+        auto e=events.find(col);
+        if(e!=events.end() && e->second!='-') out.push_back(e->second);
+        else if(src<fragment.size()) {if(e==events.end()) out.push_back(fragment[src]);++src;}
+        else break;
+    }
+    while(out.size()<static_cast<std::size_t>(read_length) && src<fragment.size()) out.push_back(fragment[src++]);
+}
+
 bool ART::generate_read_with_indel(const radiseq::SegmentContext& s, int thread) {
     const long start = sample_start(s, s.valid_region, thread);
     if (!allowed_start(s, start)) return false;

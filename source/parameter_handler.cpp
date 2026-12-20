@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cctype>
 #include <stdexcept>
+#include <filesystem>
 
 // Default constructor
 NGSParameters::NGSParameters(){
@@ -26,7 +27,7 @@ NGSParameters::NGSParameters(){
 // This function takes user-specified input file as argument and process the file
 //--------------------------------------------------------------------------------------------
 void NGSParameters::process_parameterFile(const std::string* parameterfile, NGSParameters& parameter, std::string* dataPath){
-    // Parameter file is a MANDATORY requirement since we need to know SDD file path. If not found, exit with an error.
+    // Parameter file is mandatory; an SDD is required only for SDD-driven runs.
     if (!checkFileExists(parameterfile)){
         std::cerr<<"\n ERROR: Unable to read the parameter file : "<< *parameterfile<<'\n';
         exit(EXIT_FAILURE);
@@ -44,18 +45,39 @@ void NGSParameters::process_parameterFile(const std::string* parameterfile, NGSP
     reference_genome_file = dataFolderPath+reference_genome_file_name;
 
     // Continue if parameter file is present and set all parameter values
+    induce_config.fragment_path=dataFolderPath+"/FragmentSizeDist_induceSeq.txt";
+    induce_config.probability_path=dataFolderPath+"/induce_seq_probability_of_sequencing.csv";
     readParameterFile(&default_parameter_file, parameter);         // Read default parameter file first to set default parameter values
-    readParameterFile(parameterfile, parameter);                   // Read user-specified parameter file to overwrite default parameter values
+    source=ParamSource::main_user;
+    readParameterFile(parameterfile, parameter);
+    source=ParamSource::normal;
+    resolve_protocol();
+    if(induce_config.enabled) {
+        const auto path=dataFolderPath+"/InduceSeqDefaultParameters.txt";
+        if(!checkFileExists(&path)) throw std::runtime_error("Missing INDUCE-seq default parameters: "+path);
+        source=ParamSource::induce_default;
+        readParameterFile(&path,parameter);
+        if(!induce_config.parameter_path.empty()) {
+            const auto custom=induce_config.parameter_path;
+            if(!checkFileExists(&custom)) throw std::runtime_error("Missing INDUCE-seq parameters: "+custom);
+            source=ParamSource::induce_user;
+            readParameterFile(&custom,parameter);
+        }
+        source=ParamSource::normal;
+        if(!induce_config.enabled) throw std::runtime_error("INDUCE-seq parameter overlay cannot disable INDUCE-seq");
+        is_paired_end_seq=false;  // INDUCE-seq always emits one read per captured end.
+    }
 
+    resolve_models();
     success_parameter();                                           // Check if provided parameters meet all conditions and if it is appropriate
 
-    rng::initMutationSeed(get_random_seed() ? get_random_seed() : std::random_device{}());
-    int nThreads = get_phase_thread_budget();                        // Get the number of threads user is asking (default is 1)
-    if(get_random_seed()){                                         // If user provided a non-zero seed value for the RNG (default is 0)
-        rng::initThreadLocalFixedSeed(get_random_seed(), nThreads);// Initiate local instances of the RNG with the fixed seed
-    }else{
-        rng::initThreadLocalRandomSeed(nThreads);                  // Otherwise, initiate the RNG with a random seed
-    }
+    requested_seed=random_seed;
+    // One recorded, portable nonzero seed for every stochastic phase. A
+    // fixed input seed retains the original reproducible streams.
+    if(!random_seed){random_seed=std::random_device{}()&0x7fffffffU;if(!random_seed)random_seed=1;}
+    std::cout<<"Effective random seed: "<<random_seed<<'\n';
+    rng::initMutationSeed(random_seed);
+    rng::initThreadLocalFixedSeed(random_seed,get_phase_thread_budget());
 }
 //--------------------------------------------------------------------------------------------
 
@@ -66,6 +88,24 @@ void NGSParameters::process_parameterFile(const std::string* parameterfile, NGSP
 // on the parameterName passed
 //--------------------------------------------------------------------------------------------
 void NGSParameters::set_parameters(std::string* paramName, std::string* paramValue){
+    // Canonicalize the two upstream spellings so precedence works for both.
+    if(*paramName=="induce_seq_probability_of_sequencing_path") *paramName="probability_of_sequencing_path";
+    if(source==ParamSource::main_user) main_keys.insert(*paramName);
+    if(source==ParamSource::induce_default && main_keys.count(*paramName)) return;
+    if(source==ParamSource::induce_user && main_keys.count(*paramName))
+        std::cerr<<"WARNING: INDUCE-seq parameter file overrides "<<*paramName<<'\n';
+    assigned_parameters[*paramName]=*paramValue;
+    const auto boolean = [&]() {
+        auto val=*paramValue; std::transform(val.begin(),val.end(),val.begin(),[](unsigned char c){return std::tolower(c);});
+        if(val!="true" && val!="false") throw std::invalid_argument("Invalid boolean for "+*paramName);
+        return val=="true";
+    };
+    const auto fraction = [&]() {
+        std::size_t end=0; auto val=std::stod(*paramValue,&end);
+        if(end!=paramValue->size() || !std::isfinite(val) || val<0 || val>1) throw std::invalid_argument("Invalid probability for "+*paramName);
+        return val;
+    };
+    const auto path = [&]() {return *paramValue=="\"\"" || *paramValue=="none" ? std::string{} : *paramValue;};
     const auto integer = [&](int low, int high) {
         std::size_t end=0;
         const auto value=std::stoll(*paramValue,&end);
@@ -73,7 +113,57 @@ void NGSParameters::set_parameters(std::string* paramName, std::string* paramVal
             throw std::invalid_argument("Invalid value for " + *paramName);
         return static_cast<int>(value);
     };
-    if (*paramName == "fragments_per_job") pipeline_config.fragments_per_job=integer(1,65536);
+    const bool mode_key=*paramName=="sequencing_protocol" || *paramName=="enable_sdd_damage" ||
+        *paramName=="enable_mutagen" || *paramName=="genome_ploidy" ||
+        *paramName=="chromosome_order" || *paramName=="unpaired_chromosomes";
+    if(mode_key && (source==ParamSource::induce_default || source==ParamSource::induce_user))
+        throw std::invalid_argument("Set simulation mode and genome layout in the main parameter file, not the INDUCE-seq overlay");
+    if(*paramName=="sequencing_protocol") {
+        auto val=lowercaseString(paramValue);
+        if(val=="wgs") mode.induce_requested=false;
+        else if(val=="induce" || val=="induce-seq") mode.induce_requested=true;
+        else throw std::invalid_argument("sequencing_protocol must be WGS or INDUCE");
+        mode.explicit_config=true;
+    } else if(*paramName=="enable_sdd_damage") {mode.sdd_requested=boolean();mode.explicit_config=true;}
+    else if(*paramName=="enable_mutagen") {mode.mutagen_requested=boolean();mode.explicit_config=true;}
+    else if(*paramName=="genome_ploidy") {
+        mode.ploidy=lowercaseString(paramValue);
+        if(mode.ploidy!="haploid" && mode.ploidy!="diploid") throw std::invalid_argument("genome_ploidy must be haploid or diploid");
+        mode.layout_options=true;
+    } else if(*paramName=="chromosome_order") {
+        mode.chromosome_order=lowercaseString(paramValue);
+        if(mode.chromosome_order!="paired" && mode.chromosome_order!="grouped") throw std::invalid_argument("chromosome_order must be paired or grouped");
+        mode.layout_options=true;
+    } else if(*paramName=="unpaired_chromosomes") {mode.unpaired_chromosomes=integer(0,1000000);mode.layout_options=true;}
+    else if(*paramName=="induce_seq") {
+        const bool value=boolean();
+        if(source==ParamSource::induce_user && !value) throw std::invalid_argument("INDUCE-seq overlay cannot disable INDUCE-seq");
+        induce_config.enabled=value;
+    }
+    else if(*paramName=="require_reference_identity") strict_reference_identity=boolean();
+    else if(*paramName=="sdd_reference_length_policy") {
+        const auto val=lowercaseString(paramValue);
+        if(val!="exact"&&val!="tolerance") throw std::invalid_argument("sdd_reference_length_policy must be exact or tolerance");
+        exact_sdd_lengths=val=="exact";
+    }
+    else if(*paramName=="generate_reads") induce_config.generate_reads=boolean();
+    else if(*paramName=="compress_output") induce_config.compress_output=boolean();
+    else if(*paramName=="output_dsbs") induce_config.output_dsbs=boolean();
+    else if(*paramName=="output_sequenced_dsbs") induce_config.output_sequenced_dsbs=boolean();
+    else if(*paramName=="remove_strands_with_SSBs") induce_config.remove_strands_with_ssbs=boolean();
+    else if(*paramName=="DSB_threshold_in_bp") induce_config.dsb_threshold=integer(0,1000000);
+    else if(*paramName=="P5_adapter_length") induce_config.p5_length=integer(0,1000000);
+    else if(*paramName=="P7_adapter_sequence") {
+        induce_config.p7_adapter=path();
+        for(char& c:induce_config.p7_adapter) {c=std::toupper(static_cast<unsigned char>(c));if(std::string("ACGTNI").find(c)==std::string::npos) throw std::invalid_argument("Invalid P7 adapter base");}
+    }
+    else if(*paramName=="maximum_overlap_fragment_generation") induce_config.max_overlap=fraction();
+    else if(*paramName=="probability_of_sequencing_multiplier") induce_config.keep_probability=fraction();
+    else if(*paramName=="dsb_end_fragment_size_distribution_path") induce_config.fragment_path=*paramValue=="default"?dataFolderPath+"/FragmentSizeDist_induceSeq.txt":path();
+    else if(*paramName=="probability_of_sequencing_path") induce_config.probability_path=*paramValue=="default"?dataFolderPath+"/induce_seq_probability_of_sequencing.csv":path();
+    else if(*paramName=="induce_seq_genome_fasta_path") induce_config.cache_path=path();
+    else if(*paramName=="induce_seq_parameters_path") induce_config.parameter_path=path();
+    else if (*paramName == "fragments_per_job") pipeline_config.fragments_per_job=integer(1,65536);
     else if (*paramName == "segment_queue_capacity") pipeline_config.segment_queue_capacity=integer(1,64);
     else if (*paramName == "segment_memory_budget_mib") pipeline_config.segment_memory_budget_mib=integer(0,1048576);
     else if (*paramName == "work_queue_capacity") pipeline_config.work_queue_capacity=integer(0,1024);
@@ -311,6 +401,7 @@ void NGSParameters::set_names_of_particles_to_merge(std::string* paramValue){
     stringToVec(',', paramValue, names_of_particles_to_merge);                                // Converting comma seperated list of names to a vector
 }
 void NGSParameters::set_sddfile_path(std::string* paramValue){
+    if(*paramValue=="\"\"" || *paramValue=="none" || *paramValue=="None" || *paramValue=="NONE") {sddfile_path.clear();return;}
     stringToVec(',', paramValue, sddfile_path);                                               // Registering comma seperated SDD paths to a vector
 }
 void NGSParameters::set_adjust_damages_with_actual_dose(std::string* paramName, std::string* paramValue){
@@ -931,6 +1022,82 @@ void NGSParameters::help_parameter(std::string* paramName){
 // This function will check the appropriateness of the parameters provided. 
 // If there are critical mistakes, then exit with error.
 //--------------------------------------------------------------------------------------------
+void NGSParameters::resolve_protocol() {
+    if(mode.induce_requested.has_value()) {
+        if(main_keys.count("induce_seq") && induce_config.enabled!=*mode.induce_requested)
+            throw std::invalid_argument("Conflicting sequencing_protocol and legacy induce_seq");
+        induce_config.enabled=*mode.induce_requested;
+    }
+}
+
+void NGSParameters::resolve_models() {
+    const bool has_sdd=!sddfile_path.empty();
+    const bool generation=structural_variation_frequency>0 || indel_frequency>0;
+    const bool replay=!input_mutations_path.empty();
+    mode.mutagen=mode.mutagen_requested.value_or(generation || replay);
+    if(!mode.mutagen && (generation || replay || (mode.mutagen_requested.has_value() && number_of_cells_to_mutate>0)))
+        throw std::invalid_argument("enable_mutagen=False conflicts with active mutation parameters; clear frequencies, replay path and mutated cell count");
+    if(mode.mutagen && (!generation && !replay))
+        throw std::invalid_argument("enable_mutagen=True requires positive mutation frequency or input_mutations_path");
+    if(mode.mutagen && (number_of_cells_to_mutate<1 || number_of_cells_to_mutate>num_of_cells_in_sample))
+        throw std::invalid_argument("MutaGen requires number_of_cells_to_mutate between 1 and number_of_cells_in_sample");
+    if(mode.mutagen && replay && number_of_cells_to_mutate!=1)
+        throw std::invalid_argument("Mutation JSON replay requires number_of_cells_to_mutate = 1 (one saved cell per JSON)");
+    if(induce_config.enabled && number_of_cells_to_mutate>0)
+        throw std::invalid_argument("INDUCE-seq cannot be combined with a nonzero number_of_cells_to_mutate");
+    if(mode.explicit_config && replay && generation)
+        throw std::invalid_argument("Explicit mutation replay requires zero mutation-generation frequencies");
+    if(!mode.mutagen) number_of_cells_to_mutate=0;
+    mode.sdd_damage=mode.sdd_requested.value_or(has_sdd);
+    if(mode.sdd_requested.has_value() && !*mode.sdd_requested && has_sdd)
+        throw std::invalid_argument("enable_sdd_damage=False requires no sddFilePath; provide genome_ploidy instead");
+    if(mode.sdd_damage && !has_sdd)
+        throw std::invalid_argument("SDD damage requires sddFilePath");
+    if(!has_sdd && (is_merge_damages || is_adjust_dose))
+        throw std::invalid_argument("SDD merge/dose adjustment requires sddFilePath");
+    if(has_sdd && mode.layout_options)
+        throw std::invalid_argument("Genome layout is taken from SDD; remove genome_ploidy, chromosome_order and unpaired_chromosomes");
+    if(!has_sdd && mode.ploidy.empty())
+        throw std::invalid_argument("No SDD file paths: specify genome_ploidy for an SDD-free WGS run");
+    if(!has_sdd && mode.ploidy=="haploid" && (mode.unpaired_chromosomes!=0 || mode.chromosome_order!="paired"))
+        throw std::invalid_argument("Haploid layout requires unpaired_chromosomes=0 and chromosome_order=paired (default)");
+    if(induce_config.enabled && (!mode.sdd_damage || mode.mutagen))
+        throw std::invalid_argument("INDUCE-seq requires SDD damage and cannot be combined with MutaGen");
+    if(mode.sdd_requested.value_or(false) && mode.mutagen)
+        throw std::invalid_argument("Combined SDD damage and MutaGen is not supported");
+    if(!induce_config.enabled && !induce_config.generate_reads)
+        throw std::invalid_argument("generate_reads=False is supported only in INDUCE-seq mode");
+}
+
+void NGSParameters::finalize_simulation_mode(int exposures,int chromosomes,int mapping,bool from_sdd) {
+    if(from_sdd && exposures==0 && mode.sdd_requested.value_or(false))
+        throw std::invalid_argument("enable_sdd_damage=True requires at least one SDD exposure");
+    mode.sdd_damage=from_sdd && exposures>0;
+    if(induce_config.enabled && !mode.sdd_damage)
+        throw std::invalid_argument("INDUCE-seq requires at least one SDD exposure");
+    if(mode.sdd_damage && mode.mutagen)
+        throw std::invalid_argument("Combined SDD damage and MutaGen is not supported; use a zero-exposure SDD or standalone MutaGen");
+    if(mode.mutagen && number_chromo!=0 && number_chromo!=chromosomes)
+        throw std::invalid_argument("number_chromo does not match resolved genome chromosome count");
+    if(!from_sdd && number_chromo!=0 && number_chromo!=chromosomes)
+        throw std::invalid_argument("number_chromo does not match FASTA-derived genome chromosome count");
+    number_chromo=chromosomes;
+    mode.chromosome_count=chromosomes;mode.mapping=mapping;
+    mode.layout_source=from_sdd?"SDD":"FASTA";
+}
+
+std::string NGSParameters::resolved_mode_summary() const {
+    const auto flag=[](bool x){return x?"true":"false";};
+    return std::string("Sequencing protocol: ")+(induce_config.enabled?"INDUCE-seq":"WGS")+
+        "\nSDD damage enabled: "+flag(mode.sdd_damage)+"\nMutaGen enabled: "+flag(mode.mutagen)+
+        "\nMutaGen action: "+(!mode.mutagen?"disabled":input_mutations_path.empty()?"generation":"replay")+
+        "\nGenerate reads: "+flag(!induce_config.enabled || induce_config.generate_reads)+
+        "\nMode selection: "+(mode.explicit_config?"explicit/inferred":"legacy/inferred")+
+        "\nGenome layout source: "+mode.layout_source+"\nChromosome copies: "+std::to_string(mode.chromosome_count)+
+        "\nChromosome mapping: "+(mode.mapping==0?"haploid":mode.mapping==1?"diploid paired":"diploid grouped")+
+        (mode.layout_source=="FASTA"?"\nUnpaired chromosome records: "+std::to_string(mode.unpaired_chromosomes):"")+"\n";
+}
+
 void NGSParameters::success_parameter(){
     //------------- Check if the provided parameter values are appropriate -----------------//
     std::string temp_str;                                                                       // A temporary strin object to hold parameter name
@@ -954,7 +1121,7 @@ void NGSParameters::success_parameter(){
         }
     }
 
-    // User MUST provide a valid path(s) to SDD file(s). If not, exit with error
+    // Validate each SDD path when the run supplies an SDD.
     for (auto element : get_sddfile_path()){                                                    // Iterate through each element of the vector sddfile_path
         if (!checkFileExists(&element)){
             std::cerr<<"\n ERROR: Unable to read the SDD file : "<< element<<'\n';
@@ -987,11 +1154,13 @@ void NGSParameters::success_parameter(){
     }
 
     // If the reference genome is user specified, then the filename should be valid. Else, exit with error
-    if (!checkFileExists(get_reference_genome())){
+    const bool need_reference=!induce_config.enabled || (induce_config.generate_reads &&
+        (induce_config.cache_path.empty() || !std::filesystem::is_regular_file(induce_config.cache_path)));
+    if (need_reference && !checkFileExists(get_reference_genome())){
         std::cerr<<"\n ERROR: Unable to read the reference genome file provided : "<< *get_reference_genome()<<'\n';
         temp_str= "reference_genome_FASTAfile"; help_parameter(&temp_str);
         exit(EXIT_FAILURE);
-    }else{
+    }else if(need_reference){
         std::cout<<"\n Successfully read the reference genome file : "<< *get_reference_genome()<<'\n';
     }
     
@@ -1003,6 +1172,13 @@ void NGSParameters::success_parameter(){
         set_max_errors_in_read(&reset_max_errors);
     } */
     
+    if(induce_config.enabled) {
+        if(!checkFileExists(&induce_config.fragment_path)||!checkFileExists(&induce_config.probability_path))
+            throw std::runtime_error("Missing INDUCE-seq fragment or retention distribution");
+        if(get_num_of_cells_to_sequence()>get_num_of_cells_in_sample() || get_num_of_cells_to_sequence()<1)
+            throw std::runtime_error("Invalid INDUCE-seq cell counts");
+        if(!induce_config.generate_reads) return;
+    }
     // Check if the user specified Illumina sequencer profile is in the list of built-in sequencer profiles
     auto it = std::find_if(list_sequencers.begin(),list_sequencers.end(), [this](const std::string& s){return compareStrings(&s, get_sequencer());});
     //auto it = std::find(list_sequencers.begin(), list_sequencers.end(), *get_sequencer());      // Find the location of the sequencer in the list
