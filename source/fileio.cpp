@@ -1,3 +1,4 @@
+#include "fasta_bytes.h"
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -436,7 +437,8 @@ int getNextChromSeq(std::ifstream& ref_seq, std::string& chrom_seq, std::string&
 // the chromosome sequence. By calling this function in a loop, we can get all the chromosome seqs one-by-one
 //------------------------------------------------------------------------------------------------------------------------
 int getNextChromSeq_MM(const char* data, size_t size, size_t& position,
-                       std::string& sequence, std::string& id, bool keep_empty){
+                       std::string& sequence, std::string& id, bool keep_empty, bool uppercase){
+    const auto& bytes=radiseq::fasta_bytes();
     sequence.clear(); id.clear();
     while (position < size) {
         while (position < size && data[position] != '>' && data[position] != '\0') ++position;
@@ -448,8 +450,9 @@ int getNextChromSeq_MM(const char* data, size_t size, size_t& position,
         position = end < size && data[end] == '\n' ? end+1 : end;
         sequence.clear();
         while (position < size && data[position] != '>' && data[position] != '\0') {
-            if (!std::isspace(static_cast<unsigned char>(data[position]))) sequence += data[position];
-            ++position;
+            const unsigned char c=data[position++];
+            const auto entry=bytes[c];
+            if (!entry.space) sequence += uppercase ? entry.upper : static_cast<char>(c);
         }
         if (keep_empty || !sequence.empty()) return 1;
     }

@@ -1,3 +1,4 @@
+#include "fasta_bytes.h"
 #include "sddfile_handler.h"
 #include "fileio.h"
 #include "support_functions.h"
@@ -20,6 +21,7 @@ void NGSsdd::initialize_reference_layout(NGSParameters& p) {
     const auto& mode=p.get_simulation_mode();
     std::ifstream in(*p.get_reference_genome());
     if(!in) throw std::runtime_error("Cannot open reference FASTA");
+    const auto& bytes=radiseq::fasta_bytes();
     std::vector<long> sizes;
     std::set<std::string> ids;
     std::string line;
@@ -31,8 +33,8 @@ void NGSsdd::initialize_reference_layout(NGSParameters& p) {
             if(!ids.insert(id).second) throw std::runtime_error("Duplicate FASTA identifier: "+id);
             sizes.push_back(0);
         } else for(unsigned char c:line) {
-            if(std::isspace(c)) continue;
-            if(sizes.empty() || !std::isalpha(c)) throw std::runtime_error("Invalid FASTA sequence or missing header");
+            if(bytes[c].space) continue;
+            if(sizes.empty() || !bytes[c].alpha) throw std::runtime_error("Invalid FASTA sequence or missing header");
             if(sizes.back()==std::numeric_limits<long>::max()) throw std::overflow_error("FASTA length overflow");
             ++sizes.back();
         }

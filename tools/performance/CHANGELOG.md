@@ -316,3 +316,24 @@ and FASTQ output. AVX-512 led this isolated loop. AVX2 led full simulation.
 
 [Trial data](results/phase5-trials.csv) · [Summary](results/phase5-summary.csv) ·
 [Isolated timings](results/phase5-micro.csv) · [Metadata](results/phase5-experiment.json)
+
+## Phase 6 · Profile-guided reference loading and quality sampling
+
+### Ryzen 7 7700X phase 5 results reported by the user
+
+| End-to-end configuration | Median Mbp/s | vs phase 4 |
+|---|---:|---:|
+| Phase 4 | 493.50 | — |
+| Bulk RNG | 551.30 | +11.71% |
+| Bulk + AVX2 | 549.84 | +11.42% |
+| Bulk + AVX-512 | 557.65 | +13.00% |
+
+Isolated standard and bulk engines reached 690.64 and 2,249.27 million
+words/s. The scalar, bulk, AVX2 and AVX-512 error loops reached 210.49,
+543.89, 1,226.39 and 1,222.87 Mbp/s. These are distinct from WGS rates.
+
+### 6a · Reference loading
+
+- Cache byte classification and case conversion for the C locale. Fold
+  uppercasing into mapped FASTA extraction when building genome templates.
+  Other callers retain case. Preserve validation, hashing and record order.

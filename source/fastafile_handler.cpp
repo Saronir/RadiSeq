@@ -171,8 +171,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
 
     switch(chrmMapping){                                                                                  // Decide how to write the sequences to file depending on the chromosome mapping
         case 0:                                                                                           // If cell is haploid (chromosome mapping type 0)
-            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID) && nChrms>0){
-                uppercaseString(chromSeq);                                                                // Change lowercase -> Uppercase
+            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
                 double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated for bins of given size
                 chrmCount++;
                 if(nChrms>unpaired_chromosomes){                                                                             // Write according to the mapping 1 pattern
@@ -206,8 +205,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
             }
             break;
         case 1:                                                                                           // If the cell is diploid with chromosome mapping type 1 (1,1,2,2,....22,22,X,Y)
-            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID) && nChrms>0){
-                uppercaseString(chromSeq);                                                                // Change lowercase -> Uppercase
+            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
                 double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
                 chrmCount++;
                 if(nChrms>unpaired_chromosomes){                                                                             // Until all autosomes are done,
@@ -246,8 +244,7 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
             for(int i=0; i<2; i++){
                 position = 0;                                                                             // Reset the starting positon of the memory map in each iteration
                 chrmCount = 0; 
-                while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID) && nChrms>0){
-                    uppercaseString(chromSeq);                                                            // Change lowercase -> Uppercase
+                while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
                     double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);// Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
                     chrmCount++;
                     if(chrmCount<=(TotalChrms-unpaired_chromosomes)/2){                                                      // Write the autosomes once in the for loop
