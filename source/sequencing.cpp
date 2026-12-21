@@ -36,6 +36,19 @@
 #include <random>
 #include <zlib.h>
 #include <cstdio>
+#include <cstdlib>
+
+const char* radiseq::fastq_mode(NGSParameters& p) {
+    const auto* value=std::getenv("RADISEQ_FASTQ_MODE");
+    const std::string_view mode=value ? value : "buffer";
+    if(mode!="buffer" && mode!="finish" && mode!="split")
+        throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish or split");
+    const auto budget=p.get_pipeline_config().total_thread_budget;
+    if(!p.get_paired_end_sequencing() || budget==1 || mode=="buffer") return "buffer";
+    // In fused mode the coordinator already owns dispatch and output.
+    if(mode=="finish" || (budget>1 && budget<5)) return "finish";
+    return "split";
+}
 
 namespace {
 using Count = radiseq::FragmentCount;
@@ -86,9 +99,11 @@ public:
             const int written=gzwrite(file,record.data()+offset,n);if(written<=0)throw std::runtime_error("FASTQ compression/write failed");offset+=static_cast<std::size_t>(written);
         }
     }
-    void close(){
+    void seal(){
         if(file){auto handle=file;file=nullptr;if(gzclose(handle)!=Z_OK)throw std::runtime_error("FASTQ close failed");}
         else{plain.close();if(!plain)throw std::runtime_error("FASTQ close failed");}
+    }
+    void publish(){
         if(::link(part.c_str(),path.c_str())!=0)throw std::runtime_error("Cannot publish FASTQ without overwriting: "+path+": "+std::strerror(errno));
         if(std::remove(part.c_str())!=0)throw std::runtime_error("Cannot remove partial FASTQ link: "+part);
         part.clear();
@@ -133,6 +148,7 @@ class SequencingEngine {
     const bool paired;
     const int threads;
     const bool inline_mode, fused_mode;
+    const std::string_view output_mode;
     const radiseq::GenomeRegistry* genomes;
     const SequencingPipelineConfig config;
     std::unique_ptr<radiseq::ThreadPool> own_pool;
@@ -148,7 +164,7 @@ public:
               std::max(1,p.get_pipeline_config().total_thread_budget-(p.get_pipeline_config().total_thread_budget<5?1:4)) : p.get_number_of_threads()),
           inline_mode(p.get_pipeline_config().total_thread_budget==1),
           fused_mode(p.get_pipeline_config().total_thread_budget>1 && p.get_pipeline_config().total_thread_budget<5),
-          genomes(registry), config(p.get_pipeline_config()), pool(shared_pool) {
+          output_mode(radiseq::fastq_mode(p)), genomes(registry), config(p.get_pipeline_config()), pool(shared_pool) {
         const auto required=radiseq::pool_workers(p.get_number_of_threads(),config.total_thread_budget);
         if(!pool) {own_pool=std::make_unique<radiseq::ThreadPool>(required);pool=own_pool.get();}
         if(pool->size()!=required) throw std::runtime_error("Sequencing pool size does not match thread budget");
@@ -182,6 +198,21 @@ public:
             throw std::runtime_error("Invalid fragment distribution");
         std::partial_sum(fragment_cdf.begin(), fragment_cdf.end(), fragment_cdf.begin());
     }
+    // No nested pool submission. All sequencing work has joined before
+    // either stream is sealed. Always join the second close on failure.
+    void finish(FastqWriter& first,FastqWriter* second) {
+        if(second && output_mode!="buffer"){
+            auto future=pool->submit([second]{second->seal();});
+            try { first.seal(); }
+            catch(...) { future.wait(); throw; }
+            future.get();
+        } else {
+            first.seal();
+            if(second) second->seal();
+        }
+        first.publish();
+        if(second) second->publish();
+    }
     int reads_per_fragment() const { return paired ? 2 : 1; }
 
     // A loader, dispatcher, ART workers, and one ordered gzip writer share
@@ -210,6 +241,10 @@ public:
         // an ID through the credit queue transfers exclusive access back.
         std::vector<radiseq::FastqPair> buffers(capacity);
         BoundedQueue<std::size_t> credits(capacity);
+        BoundedQueue<std::size_t> mates(std::min(capacity,config.output_queue_capacity ?
+                                                  config.output_queue_capacity : automatic));
+        const bool split=output_mode=="split";
+        Count mates_written=0;
         for (std::size_t i=0;i<capacity;++i) credits.push(i);
         std::atomic<bool> failed{false};
         std::atomic<int> workers_left{threads};
@@ -220,7 +255,7 @@ public:
         const bool mda = !allocation && *p.get_coverage_distribution()=="mda";
         const auto seed_low=static_cast<std::uint64_t>(seed_source());
         const std::uint64_t seed = seed_low | (static_cast<std::uint64_t>(seed_source())<<32);
-        auto close_all=[&]{ budget.close(); segments.close(); work.close(); output.close(); credits.close(); };
+        auto close_all=[&]{ budget.close(); segments.close(); work.close(); output.close(); credits.close(); mates.close(); };
         auto fail=[&](std::exception_ptr e) {
             { std::lock_guard<std::mutex> lock(error_mutex); if (!first_error) first_error=e; }
             failed.store(true); close_all();
@@ -389,11 +424,12 @@ public:
                     auto emit=[&](const FastqBlock& ready) {
                         const auto& data=buffers[ready.slot];
                         out1.write(data.r1.view());
-                        if(paired) out2->write(data.r2.view());
+                        if(paired && !split) out2->write(data.r2.view());
                         generated+=ready.generated;
                         attempts+=ready.attempts;
                         ++written;
-                        return credits.push(ready.slot);
+                        // Once queued, this slot belongs to the coordinator.
+                        return split ? mates.push(ready.slot) : credits.push(ready.slot);
                     };
                     FastqBlock block;
                     while (!failed.load() && output.pop(block)) {
@@ -408,6 +444,7 @@ public:
                         }
                     }
                     if (!failed.load() && !pending.empty()) throw std::runtime_error("Missing FASTQ block");
+                    mates.close();
                 });
                 launch_workers();
                 launch([&]{
@@ -428,6 +465,17 @@ public:
                     load_segments([&](SegmentTask task){return segments.push(std::move(task));});
                     segments.close();
                 });
+                // R2 runs on the existing coordinator while the pool's
+                // writer emits R1. FIFO transfer keeps the same mate order
+                // even when the user permits unordered block completion.
+                if(split){
+                    std::size_t slot;
+                    while(!failed.load() && mates.pop(slot)){
+                        out2->write(buffers[slot].r2.view());
+                        ++mates_written;
+                        if(!credits.push(slot)) break;
+                    }
+                }
             } catch (...) { fail(std::current_exception()); }
             for (auto& task:tasks) task.get();
             if (first_error) std::rethrow_exception(first_error);
@@ -440,6 +488,7 @@ public:
         std::cout<<"Segment memory accounting: "<<name<<" budget_bytes="<<config.segment_memory_budget_mib*mib
                  <<" peak_charged_bytes="<<memory.peak<<" peak_contexts="<<memory.peak_contexts
                  <<" waits="<<memory.waits<<" live_bytes="<<memory.live<<'\n';
+        if(split && mates_written!=written) throw std::runtime_error("FASTQ mate accounting mismatch");
         if (submitted!=written) throw std::runtime_error("FASTQ block accounting mismatch");
         std::cout<<"Sequencing accounting: "<<name<<" requested="<<requested<<" generated="<<generated
                  <<" failed="<<requested-generated<<" attempts="<<attempts<<'\n';
@@ -479,7 +528,7 @@ void single_cell_sequencing(NGSParameters& p, const std::vector<std::string>& ce
         if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
         std::cout << "\n Sequencing of cell " << i+1 << " is in progress\n";
         const Count count = engine.sequence_cell(cells[i], "", coverage, nullptr, r1, r2.get());
-        r1.close(); if (r2) r2->close();
+        engine.finish(r1,r2.get());
         report_cells_sequenced.push_back(cells[i]);
         report_fastq_output.push_back(name);
         report_readsGenerated_perCell.push_back(count);
@@ -502,6 +551,6 @@ void bulk_cell_sequencing(NGSParameters& p, const std::vector<std::string>& cell
         report_readsGenerated_perCell.push_back(count);
         report_selected_cell_reads.push_back(count);
     }
-    r1.close(); if (r2) r2->close();
+    engine.finish(r1,r2.get());
     report_fastq_output.push_back(*p.get_output_fastq_filename_prefix());
 }

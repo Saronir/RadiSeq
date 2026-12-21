@@ -803,3 +803,13 @@ per in-flight credit. Write each complete record into a checked span.
 Worker and writer queues carry slot IDs. Inline execution uses slot zero
 and fused waves use distinct slots until their whole wave has drained.
 The ordered writer can send a ready block without inserting it into a map.
+
+### Paired output scheduling
+
+The default `buffer` mode writes and seals both mates serially. The
+`finish` option overlaps stream closing on the coordinator and a free pool
+worker. Both closes must succeed before publishing either mate. The
+`split` option also overlaps R1 and R2 writes. The coordinator drains
+a bounded FIFO in R1 order and returns each credit only after R2 succeeds.
+No additional threads are created. Preserve staged output, exclusive link
+publication, final synchronization and interruption checks.
