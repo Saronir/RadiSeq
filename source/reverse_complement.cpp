@@ -140,8 +140,10 @@ bool available(std::string_view name) { return name=="auto" || lookup(name); }
 
 const Kernel& select(std::string_view name) {
     if (name == "auto") {
-        if (const auto* k = lookup("avx512")) return *k;
+        // Prefer the higher end-to-end PE150 median. AVX-512 remains
+        // selectable for host-specific measurements and longer sequences.
         if (const auto* k = lookup("avx2")) return *k;
+        if (const auto* k = lookup("avx512")) return *k;
         return *lookup("scalar");
     }
     if (const auto* k = lookup(name)) return *k;

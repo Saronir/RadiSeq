@@ -181,3 +181,10 @@ sampler fixed for the reverse-complement experiment.
 - Add phase4.sh to build the exact phase 3 control and current candidate,
   check replay, compare FASTQs for each seed, and separately time the
   public function on reads and on longer inputs with reference statistics.
+
+### Phase 4 selection
+
+Use AVX2 by default when available. It had the higher end-to-end paired
+read median in the seven-round experiment. Keep AVX-512 available explicitly
+for evaluation, especially with longer sequences. Only the preference in
+auto selection changed after timing. Explicit kernels are unchanged.

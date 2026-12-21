@@ -93,7 +93,7 @@ def main():
                         if manifest['quality_sampler'] != resolved:
                             raise ValueError(f'Wrong sampler for {folder}')
                     if args.reverse:
-                        resolved = {'phase3':'scalar', 'auto':'avx512'}.get(name, name)
+                        resolved = {'phase3':'scalar', 'auto':'avx2'}.get(name, name)
                         if (manifest.get('quality_sampler') != 'avx2' or
                                 manifest.get('reverse_complement','scalar') != resolved):
                             raise ValueError(f'Unexpected method for {folder}')
