@@ -1092,3 +1092,30 @@ pending. Keep finish as the default.
   safety integration suites.
 
 [Local trials](results/phase12-trials.csv) · [Local summary](results/phase12-summary.csv)
+
+### Phase 12 on Ryzen 7 7700X
+
+Reported run `phase12-20261220-231450` used 16 logical CPUs, 120 Mb at 80×,
+32 million PE150 pairs per trial, one warmup per configuration and four
+timed rounds. [Per-trial rates](results/phase12-7700x-trials.csv) are rounded
+console values. The table uses the reported full-precision aggregates
+rounded by the benchmark, with warmups excluded.
+
+| Mode | Mbp/s | vs control | Wall ms | CPU s | RSS MiB | GB/s | Paired ms saved | Wins |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| control | 653.00 | — | 14704.11 | 57.092 | 369.3 | 1.53 | — | — |
+| deep | 669.32 | +2.50% | 14346.85 | 57.947 | 592.8 | 1.57 | +357.26 | 2/4 |
+| fd | 674.34 | +3.27% | 14236.59 | 57.476 | 369.5 | 1.58 | +235.99 | 3/4 |
+| batch | 651.58 | −0.22% | 14733.73 | 67.018 | 369.3 | 1.53 | +28.42 | 2/4 |
+
+The fd candidate led on median rate and added 0.2 MiB of peak RSS. Its
+median within-round rate gain was approximately 1.65%, calculated from the
+rounded rates. Matched savings were about −55, +340, +132 and +1604 ms.
+The 3.27% figure instead compares the median rates of the two builds.
+Grouping lost to fd in three rounds with 526.80 ms median paired cost.
+Deep used 223.5 MiB more peak RSS than control. Keep finish as the default
+and fd as the candidate for confirmation. No simulator settings changed.
+
+The read-only review checks matched trial summaries and reports how writer
+CPU, off-CPU time and host dirty pages changed through each Phase 11 trace.
+The detailed Ryzen window files remain on the benchmark host.

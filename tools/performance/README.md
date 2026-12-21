@@ -864,3 +864,29 @@ reduce the number of blocks per batch. Set RADISEQ_FASTQ_MODE to fd or
 batch only to try those paths separately. Both use buffered filesystem I/O.
 Single-end and one-CPU runs use buffer mode. With these experimental
 selections, paired compressed or fused runs use finish.
+
+### Review saved Phase 11 and 12 data
+
+From the repository root run
+
+```bash
+python3 tools/performance/phase12_review.py
+```
+
+This reads the latest timestamped results containing timing.csv and
+trials.csv for the respective phases. Override either directory with
+`--p11 DIR` or `--p12 DIR`. No builds, simulations or FASTQ writes are
+performed. The report checks recorded mate hashes within each matched
+round, including warmups, and across phases for matching input digest,
+seed and count. It does not rehash deleted FASTQs.
+
+Median gain is the median of the per-round percentage changes. Savings
+are baseline minus candidate wall milliseconds within a seed. Warmups are
+excluded. Phase 11 windows are divided into up to four chronological groups
+including the tail, so rates can differ slightly from the full-window
+early/late summary. GB through is cumulative logical output. Max pair ms
+covers the slowest pair of block writes in a group. Dirty/limit is the
+median sampled ratio of host dirty pages to the kernel dirty threshold.
+Writeback MiB is the largest sampled value. These are system-wide snapshots.
+They cannot identify a device bottleneck by themselves. The filesystem
+type is queried at review time, which may differ if results were moved.
