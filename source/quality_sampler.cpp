@@ -1,6 +1,7 @@
 #include "quality_sampler.h"
 #include "random_generator.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
 #include <string_view>
@@ -17,7 +18,7 @@ bool have_avx2() {
 Method selected_method() {
     const char* value = std::getenv("RADISEQ_QUALITY_SAMPLER");
     const std::string_view name = value ? value : "auto";
-    if (name == "auto") return have_avx2() ? Method::avx2 : Method::binary;
+    if (name == "auto") return Method::indexed;
     if (name == "indexed") return Method::indexed;
     if (name == "binary") return Method::binary;
     if (name == "alias") return Method::alias;
@@ -150,6 +151,43 @@ RADISEQ_AVX2_TARGET void Sampler::fill_avx2(std::vector<short>& quality, int len
 }
 #endif
 
+namespace {
+// libstdc++ uses Lemire downscaling for a 32-bit engine. Specializing this
+// one constant range removes per-base distribution dispatch. On other
+// libraries keep their own mapping, including rejection and draw count.
+bool compatible_ticket_mapping() {
+#if defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 11 && _GLIBCXX_RELEASE <= 16 && !defined(RADISEQ_STD_QUALITY_DRAWS)
+    struct Probe {
+        using result_type=rng::BulkMT::result_type;
+        static constexpr result_type min() { return 0; }
+        static constexpr result_type max() { return 0xffffffffu; }
+        unsigned count=0;
+        result_type operator()() {
+            constexpr unsigned words[]={0,1,0x80000000u,0xffffffffu,0x456789abu};
+            return count<5 ? words[count++] : max();
+        }
+    } probe;
+    std::uniform_int_distribution<int> dist(2,outcomes+1);
+    // Check rejections at zero and the midpoint, plus both endpoints.
+    return dist(probe)==2 && probe.count==2 && dist(probe)==outcomes+1 &&
+           probe.count==4 && dist(probe)==2+int((0x456789abULL*outcomes)>>32) && probe.count==5;
+#else
+    return false;
+#endif
+}
+
+struct TicketDraw {
+    unsigned operator()(rng::BulkMT& gen) const {
+        constexpr auto reject=(std::uint64_t{1}<<32)%outcomes;
+        for (;;) {
+            const std::uint64_t product=std::uint64_t{gen()}*outcomes;
+            if (static_cast<std::uint32_t>(product)>=reject)
+                return 2+static_cast<unsigned>(product>>32);
+        }
+    }
+};
+} // namespace
+
 void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
     quality.clear();
     quality.reserve(length);
@@ -158,14 +196,14 @@ void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
 #endif
     if (method_ == Method::indexed) {
         quality.resize(length);
-        auto fill_indexed=[&](auto& gen) {
-            std::uniform_int_distribution<int> distribution(2,outcomes+1);
+        auto fill_indexed=[&](auto& gen,auto draw) {
             for (int i=0; i<length; ++i)
-                quality[i]=index[i].sample(cdf[i],distribution(gen));
+                quality[i]=index[i].sample(cdf[i],draw(gen));
         };
+        static const bool compatible=compatible_ticket_mapping();
         auto& engine=rng::local_mt[thread];
-        if (auto* gen=engine.batch()) fill_indexed(*gen);
-        else fill_indexed(engine);
+        if (auto* gen=engine.batch(); gen && compatible) fill_indexed(*gen,TicketDraw{});
+        else fill_indexed(engine,std::uniform_int_distribution<int>(2,outcomes+1));
         return;
     }
     if (method_ == Method::alias) {

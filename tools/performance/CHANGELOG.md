@@ -349,3 +349,11 @@ words/s. The scalar, bulk, AVX2 and AVX-512 error loops reached 210.49,
 - Add an indexed sampler with 153 four-byte entries per cycle. High ticket
   bits select an entry and the low 16 bits resolve a boundary. Use the
   original CDF for crowded intervals. This preserves the draw-to-score map.
+
+### 6d · Fixed-range quality tickets
+
+- Specialize unbiased multiply-high downscaling for bulk quality draws on
+  compatible libstdc++ builds. A probe checks endpoints, rejections and
+  a nontrivial ticket. Unsupported builds and standard engines retain
+  std::uniform_int_distribution. Use RADISEQ_STD_QUALITY_DRAWS at compile
+  time to exercise that fallback. Auto now requests indexed quality.
