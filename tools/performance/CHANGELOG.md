@@ -633,3 +633,10 @@ independent SDD length checks. The path API remains available for INDUCE.
 Count uninterrupted ASCII-letter spans with a vectorizable reduction.
 Use the original scalar checks for mixed whitespace, malformed data and
 headers. Limit each attempt to one line or the current 1 MiB input block.
+
+## Phase 7c — mapped strand construction
+
+Write normalized sequence and counted reverse complement into bounded,
+non-overlapping final spans. Remove batch strings and the full scratch fill.
+Keep the preallocation, post-build checks, read-only protection, strand naming
+and GC weighting. The private unused tail now starts with NUL.

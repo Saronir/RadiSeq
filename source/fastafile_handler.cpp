@@ -1,3 +1,5 @@
+#include "fasta_bytes.h"
+#include "fasta_span.h"
 #include "reverse_complement.h"
 #include "mutationfile_handler.h"
 #include "fastafile_handler.h"
@@ -139,157 +141,112 @@
 
 
 
-//--------------------------------------------------------------------------------------------
-// This function will process the reference genome memory-map data provided and generate an 
-// undamaged cell genome template that will be further used to create damaged cell genomes. 
-// The template will have forward and complementary strand sequences. If the cell is diploid, 
-// then it will even have two copies of each strand. They will get IDs: copy1_chr1 and copy2_chr1
-// repectively for two copies. Function also returns the total length of the reference sequence
-// in bp. Function will also populate a memory map of the file for easy handling.
-//--------------------------------------------------------------------------------------------
-long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize, int unpaired_chromosomes){
-    char* position_in_MM = templateFileMapping;                                                           // Pointer to the current position in the MM as we write. Starts with the pointer to the beginning
-    if (position_in_MM == nullptr){return 0;}                                                             // Return if the template file memory map is not valid
-    
-    long seqLength{0};
-    long double genome_gc=0, genome_known=0;
-    std::size_t known_bases=0;
-    int TotalChrms = nChrms;                                                                              // Holds the total number of chromosome till the end
-    std::string chromSeq_ID;                                                                              // String to hold the chromosome sequence ID. This value is not used in this function but needed to pass to the getNextChromSeq functon
-    std::string chromSeq;                                                                                 // String to store the forward chromseq from reference seq file
-    std::string revComp_chromSeq;                                                                         // String to store the reverse complementary sequence for respective chrom-seq
-    int chrmCount{0};                                                                                     // Seperate counter to set the seq ID. This value will not be same as nChrms if diploid
-    std::vector<long> chrm_length_weight;                                                                 // Temporary vector to hold the chromosome sizes before converting it to a weight
-    std::vector<double> chrm_GC_fraction;                                                                 // Temporary vector to hold the ratio of GC count per chrom and the chrom size for each chromosome segment
-
-    size_t position{0};                                                                                   // Temporary variable to hold the last-read position in the memory map of the reference file
-    size_t refFileSize;                                                                                   // A variable to hold the file size of the reference genome, during memory-mapping
-    void* refFileMM = generateInputFileMemoryMap(*ref_seqPath, refFileSize);                              // Create the memory-map of the reference genome file
-    const char* refSeqData = static_cast<char*>(refFileMM);                                               // Casting the memory-map void pointer to a const char pointer for further processing
-    const int batchSize{10};                                                                              // Define a batch size for writing data to the output memory-mapped file. These much data (buffer vector elements) will be stored in cache before writing it on the file
-    std::vector<std::string> batch_buffer;                                                                // Create a buffer for storing output data.
-
-    switch(chrmMapping){                                                                                  // Decide how to write the sequences to file depending on the chromosome mapping
-        case 0:                                                                                           // If cell is haploid (chromosome mapping type 0)
-            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
-                double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated for bins of given size
-                chrmCount++;
-                if(nChrms>unpaired_chromosomes){                                                                             // Write according to the mapping 1 pattern
-                    batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a\n"+chromSeq+"\n");
-                    batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b\n"+revComp_chromSeq+"\n");
-                    long chromSeqSize = static_cast<long>(chromSeq.size());
-                    genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                    genome_known += known_bases;
-                    seqLength+=chromSeqSize;                                                              // Increment the reference seq length
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);          // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);             // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                    nChrms--; 
-                }else{                                                                                    // No need to have copies of X, Y chromosomes
-                    batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                    batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                    long chromSeqSize = static_cast<long>(chromSeq.size());
-                    genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                    genome_known += known_bases;
-                    seqLength+=chromSeqSize;                                                              // Increment the reference seq length
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);          // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);             // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                    nChrms--;
-                }
-                if (batch_buffer.size() >= batchSize){                                                    // Check if the batch buffer is full, and write it to the memory-mapped file if needed.
-                    writeBatchToMMFile(batch_buffer, position_in_MM, templateFileMapping, templateFileSize);
-                }    
-            }
-            break;
-        case 1:                                                                                           // If the cell is diploid with chromosome mapping type 1 (1,1,2,2,....22,22,X,Y)
-            while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
-                double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);   // Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
-                chrmCount++;
-                if(nChrms>unpaired_chromosomes){                                                                             // Until all autosomes are done,
-                    for(int i=0; i<2; i++){                                                               // Write according to the mapping 1 pattern
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
-                        long chromSeqSize = static_cast<long>(chromSeq.size());
-                        genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                        genome_known += known_bases;
-                        seqLength+=chromSeqSize;                                                          // Increment the reference seq length
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);      // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);         // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                        nChrms--;
-                    } 
-                }else{                                                                                    // No need to have copies of X, Y chromosomes
-                    batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                    batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                    long chromSeqSize = static_cast<long>(chromSeq.size());
-                    genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                    genome_known += known_bases;
-                    seqLength+=chromSeqSize;                                                              // Increment the reference seq length
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);          // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                    chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);             // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                    chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                    nChrms--;
-                }
-                if (batch_buffer.size() >= batchSize){                                                    // Check if the batch buffer is full, and write it to the memory-mapped file if needed.
-                    writeBatchToMMFile(batch_buffer, position_in_MM, templateFileMapping, templateFileSize);
-                }  
-            }
-            break;
-        case 2:                                                                                           // If the cell is diploid with chromosome mapping type 2 (1,2.....22,1,2.....22,X,Y)
-            for(int i=0; i<2; i++){
-                position = 0;                                                                             // Reset the starting positon of the memory map in each iteration
-                chrmCount = 0; 
-                while(getNextChromSeq_MM(refSeqData, refFileSize, position, chromSeq, chromSeq_ID, false, true) && nChrms>0){
-                    double GC_fraction = getReverseComplementarySeq(chromSeq, revComp_chromSeq, GC_binSize, &known_bases);// Generate the reverse complementary sequence of the chrom sequence and also get the average GC fraction calculated of read-sized bins
-                    chrmCount++;
-                    if(chrmCount<=(TotalChrms-unpaired_chromosomes)/2){                                                      // Write the autosomes once in the for loop
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
-                        long chromSeqSize = static_cast<long>(chromSeq.size());
-                        genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                        genome_known += known_bases;
-                        seqLength+=chromSeqSize;                                                          // Increment the reference seq length
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);      // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);         // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                        nChrms--;
-                    }
-                    if (chrmCount>=(TotalChrms-unpaired_chromosomes)/2 && i==0){                                        // Skip the sex chromosomes in the first for loop and write autosomes again
-                        break;
-                    }else if(chrmCount>(TotalChrms-unpaired_chromosomes)/2 && i>0){                                        // In the second loop, write the sex chromosomes as well
-                        batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chrXY_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                        long chromSeqSize = static_cast<long>(chromSeq.size());
-                        genome_gc += static_cast<long double>(GC_fraction)*known_bases;
-                        genome_known += known_bases;
-                        seqLength+=chromSeqSize;                                                          // Increment the reference seq length
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);      // Append to the vector the genome size added in each fasta line. 0 corresponds to the chrom ID line in fasta
-                        chrm_length_weight.push_back(0); chrm_length_weight.push_back(chromSeqSize);
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);         // Append to the vector the GC fraction for each line of fasta. 0 corresponds to the chrom ID line in fasta
-                        chrm_GC_fraction.push_back(0.0); chrm_GC_fraction.push_back(GC_fraction);
-                        nChrms--;
-                    }
-                    if (batch_buffer.size() >= batchSize){                                                // Check if the batch buffer is full, and write it to the memory-mapped file if needed.
-                        writeBatchToMMFile(batch_buffer, position_in_MM, templateFileMapping, templateFileSize);
-                    }
-                }
-            } 
-            break;
+namespace {
+// Write directly into the reserved mapping. Never touch unused pages.
+class TemplateWriter {
+    char* cursor;
+    std::size_t left;
+public:
+    TemplateWriter(char* base, std::size_t capacity) : cursor(base), left(capacity) {}
+    char* take(std::size_t count) {
+        if(count>left) throw std::runtime_error("Insufficient space in memory-mapped reference template");
+        char* start=cursor;
+        cursor+=count;
+        left-=count;
+        return start;
     }
-    if(nChrms!=0){                                                                                        // If fewer sequences than expected was found in the reference file, then error and exit
-        std::cerr<<"\n ERROR: Only "<<chrmCount<<" chromosomse seqences were found in the reference file\n";
-        std::cerr<<" A sequence file with "<<TotalChrms<<" chromosomes arranged in 1,2,3.....X,Y fashion is expected \n";
-        throw std::runtime_error("Reference template construction failed");
-    } 
-    munmap(refFileMM, refFileSize);                                                                       // Unmap the reference genome file to avoid memory-leaks
-    writeBatchToMMFile(batch_buffer, position_in_MM, templateFileMapping, templateFileSize);              // If there are unwritten data in batch buffer, write that too when the loop ends                 
-    
+    void header(const std::string& text) {
+        std::memcpy(take(text.size()),text.data(),text.size());
+    }
+    void newline() { *take(1)='\n'; }
+    void finish() { if(left) *cursor='\0'; }
+
+    // Input was checked by scan_reference. Recheck the alphabet and capacity
+    // here, including mixed whitespace and an unterminated final line.
+    std::size_t forward(const char* data, std::size_t size, std::size_t& pos) {
+        while(pos<size && radiseq::fasta_bytes()[static_cast<unsigned char>(data[pos])].space) ++pos;
+        if(pos==size || data[pos]!='>') throw std::runtime_error("Missing reference FASTA header");
+        const auto* eol=static_cast<const char*>(std::memchr(data+pos,'\n',size-pos));
+        if(!eol) throw std::runtime_error("Empty FASTA record");
+        pos=static_cast<std::size_t>(eol-data)+1;
+        const auto initial=left;
+        while(pos<size && data[pos]!='>'){
+            const char* line=data+pos;
+            const auto* end=static_cast<const char*>(std::memchr(line,'\n',size-pos));
+            const std::size_t n=end ? static_cast<std::size_t>(end-line) : size-pos;
+            if(radiseq::fasta_letters(line,n)){
+                char* dest=take(n);
+                for(std::size_t j=0;j<n;++j) dest[j]=static_cast<char>(line[j] & ~32);
+            } else {
+                const auto& bytes=radiseq::fasta_bytes();
+                for(std::size_t j=0;j<n;++j){
+                    const auto entry=bytes[static_cast<unsigned char>(line[j])];
+                    if(entry.space) continue;
+                    if(!entry.alpha) throw std::runtime_error("Malformed reference FASTA sequence");
+                    *take(1)=entry.upper;
+                }
+            }
+            pos+=n+(end!=nullptr);
+        }
+        if(initial==left) throw std::runtime_error("Empty FASTA record");
+        return initial-left;
+    }
+};
+}
+
+long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize, int unpaired_chromosomes){
+    if(!templateFileMapping) return 0;
+    if(nChrms<1 || chrmMapping<0 || chrmMapping>2 || unpaired_chromosomes<0 ||
+       (chrmMapping && (nChrms<=unpaired_chromosomes || (nChrms-unpaired_chromosomes)%2)))
+        throw std::runtime_error("Invalid reference template layout");
+    std::size_t size=0;
+    void* mapping=generateInputFileMemoryMap(*ref_seqPath,size);
+    struct InputOwner {
+        void* data;
+        std::size_t size;
+        ~InputOwner(){ munmap(data,size); }
+    } owner{mapping,size};
+    const char* input=static_cast<const char*>(mapping);
+    TemplateWriter out(templateFileMapping,templateFileSize);
+    const auto count=radiseq::rc::active().count;
+    long seqLength=0;
+    long double genome_gc=0, genome_known=0;
+    std::vector<long> chrm_length_weight;
+    std::vector<double> chrm_GC_fraction;
+    const int paired=chrmMapping ? (nChrms-unpaired_chromosomes)/2 : 0;
+    std::size_t pos=0;
+    for(int i=0;i<nChrms;++i){
+        const bool duplicate=i<2*paired;
+        const int source=!duplicate ? i-paired : (chrmMapping==1 ? i/2 : i%paired);
+        const int copy=!duplicate ? 0 : (chrmMapping==1 ? i%2+1 : i/paired+1);
+        if(chrmMapping==2 && i==paired) pos=0; // grouped copies restart at the first record
+        const auto name=nChrms-i<=unpaired_chromosomes ? ">chrXY_"+std::to_string(nChrms-i)
+                                                      : ">chr"+std::to_string(source+1);
+        const auto suffix=copy ? "_copy"+std::to_string(copy)+"\n" : std::string("\n");
+        out.header(name+"a"+suffix);
+        const char* forward=out.take(0);
+        const auto record_start=pos;
+        const auto length=out.forward(input,size,pos);
+        if(length>static_cast<std::size_t>(std::numeric_limits<long>::max()/2-seqLength))
+            throw std::overflow_error("Reference template length overflow");
+        out.newline();
+        out.header(name+"b"+suffix);
+        const auto counts=count(forward,out.take(length),length);
+        out.newline();
+        // Adjacent copies use the same input record. Rewind only the input.
+        if(chrmMapping==1 && copy==1) pos=record_start;
+        const double gc=GC_binSize>0 && counts.known ? static_cast<double>(counts.gc)/counts.known : 0.0;
+        genome_gc+=static_cast<long double>(gc)*counts.known;
+        genome_known+=counts.known;
+        seqLength+=static_cast<long>(length);
+        for(int strand=0;strand<2;++strand){
+            chrm_length_weight.push_back(0);
+            chrm_length_weight.push_back(static_cast<long>(length));
+            chrm_GC_fraction.push_back(0.0);
+            chrm_GC_fraction.push_back(gc);
+        }
+    }
+    out.finish();
     *average_GC_content = genome_known ? static_cast<double>(genome_gc/genome_known) : 0.0;                                         // Calculate the average GC content as the average fraction of G,C in the entire genome
     GCBias::set_GCbias_peak(*average_GC_content);                                                         // Set where the GC bias to peak with its triangular function
     ref_chrm_weights.resize(chrm_length_weight.size());                                                   // Reshape the ref_chrm_weights vector to the required size in advance
