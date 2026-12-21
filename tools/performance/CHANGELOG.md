@@ -26,3 +26,10 @@ Base revision `cfd7a2c3a839642b575427012d50453721ff1394` on `radiseq-3.0-dev`.
 - Build the shared chromosome and segment prefix once per job. Append the
   decimal fragment index with C++17 to_chars using a buffer large enough
   for any signed fragment count. Keep mate suffixes and record order unchanged.
+
+## Phase 2c decision · Restore the phase 2b implementation
+
+The ID experiment lost three of five paired rounds to the template buffer
+build, with a 1.20% lower median. The small difference could reflect noise.
+Retain the original ID code for simplicity. Commit f21282c remains an
+experiment in the six-build script. The checked-out engine matches 137c57d.
