@@ -646,3 +646,52 @@ and GC weighting. The private unused tail now starts with NUL.
 The final template candidate reuses both validated strands and their counts
 for the second diploid copy in paired and grouped order. Reject an embedded
 NUL in a FASTA header before normalization, as the old mapped reader did.
+
+### Phase 7 measurements and validation
+
+The following run used the shared AMD EPYC 9V74 host with 8 logical CPUs,
+GCC 14.2, native LTO, indexed quality, AVX2 reverse complement, AVX-512
+base calls and a 96 MiB segment budget. The quick profile used 30 Mb at
+10× and one million PE150 pairs (300 Mbp) per trial. Each build had one
+excluded warmup and five timed, seed-matched runs in shuffled order.
+
+| Cumulative build | Median Mbp/s | Range | Median wall ms | Startup ms | Peak RSS MiB¹ | Wins vs phase 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| phase6 · e178839 | 224.90 | 201.19–251.92 | 1333.95 | 228.45 | 187.2 | — |
+| scan · 4867166 | 201.81 | 177.70–278.67 | 1486.56 | 168.95 | 185.4 | 2/5 |
+| fast · c5c78c0 | 252.70 | 178.86–264.80 | 1187.18 | 152.83 | 185.6 | 4/5 |
+| template · cb12cc6 | 283.50 | 178.66–286.47 | 1058.22 | 59.72 | 114.8 | 3/5 |
+
+¹ Median per-process peak RSS. Startup covers launch to the flushed layout
+validation message in separate short runs on the same FASTA. It includes
+configuration and storage checks.
+
+The median throughput difference was +26.06% for the final build. The
+shared host showed substantial timing variation. The scan alone reduced
+startup while its full-run median fell 10.27%. The final build lost rounds
+one and four. Its launch-to-validation range was 57.29–67.27 ms compared
+with 212.48–259.33 ms for phase 6. Peak RSS fell about 39%. The original
+scratch reservation remains in place. The reduction comes from how much
+of the mapping is touched and how many intermediate copies are needed.
+
+The earlier prototype at 6adcaae measured 217.16 vs 186.51 Mbp/s with
+the same quick settings. That preliminary run preceded diploid span reuse
+and the header NUL check. All tables and linked CSVs here use the clean
+four-build rerun. The two runs have different baselines.
+
+- All 24 full and 24 startup trials agreed on reference identity and both
+  FASTQ hashes within each seed and workload. Full trials had the requested
+  pair counts and matching quality, GC and byte counts.
+- Replay passed all 48 combinations of build, mode and thread budget.
+  Four valid and ten malformed reference cases passed for every build.
+- Simulation modes, mutation replay, release safety and INDUCE integration
+  passed for all four builds. The C++ tests check exact forward and reverse
+  strings, strand labels, GC weights, both copy orders, unpaired suffixes,
+  exact capacity, one-byte-short failure and guard bytes.
+
+The standard Ryzen 7 7700X run is still required. Compared with the earlier
+3.494 s median, 800 and 1,000 Mbp/s need savings of 494 and 1,094 ms
+respectively. A smaller workload on another CPU cannot establish either rate.
+
+[Full trials](results/phase7-trials.csv) · [Summary](results/phase7-summary.csv) ·
+[Startup trials](results/phase7-reference.csv)
