@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Time matched RadiSeq builds with RadiSeq-Bench v1.1 and verify both FASTQs."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import platform
+import random
+import shutil
+from statistics import median
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+STAGES = ('base', 'native', 'lto', 'encode', 'buffers', 'ids')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--suite', type=Path, default=Path.home()/'Downloads/RadiSeq-Bench')
+    parser.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--profile', choices=('smoke','quick','standard','large'), default='quick')
+    parser.add_argument('--cpus', type=int, default=min(16, len(os.sched_getaffinity(0))))
+    parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--memory', type=int, default=96)
+    args = parser.parse_args()
+    sys.path.insert(0, str(args.suite.resolve()))
+    import bench
+    from adapters import inputs, PROFILES
+    cpus = bench.cpu_order()
+    if not 1 <= args.cpus <= len(cpus) or args.repeats < 1 or args.memory < 1:
+        parser.error('Invalid CPU, repeat or memory setting')
+    out = args.out.resolve()
+    if out.exists():
+        parser.error('Choose a fresh output directory')
+    mb, depth = PROFILES[args.profile]
+    pairs = mb * 1000000 * depth // 300
+    builds = {}
+    for name in STAGES:
+        spec = dict(exe=str((args.bins/name/'RadiSeq').resolve()),
+                    data=str(ROOT/'radiSeqData'), version=name)
+        builds[name] = bench.check({'dev': spec}, ['dev'])['dev']
+    out.mkdir(parents=True)
+    if shutil.disk_usage(out).free < pairs*850 + mb*8000000 + 250000000:
+        parser.error('Insufficient space for a trial')
+    inputs(out, args.profile, 424242)
+    options = dict(profile=args.profile, memory=args.memory, seed=424242,
+                   timeout=3600, keep=True, repeats=args.repeats, warmups=1)
+    meta = dict(options=options, cpu_order=cpus, pairs=pairs, builds=builds,
+                reference_sha256=bench.digest(out/'synthetic.fa'), system=platform.platform(),
+                cpu=next((s.split(':',1)[1].strip() for s in Path('/proc/cpuinfo').read_text()
+                          .splitlines() if s.startswith('model name')), 'unknown'))
+    order = random.Random(83)
+    schedule = []
+    for rep in range(args.repeats+1):
+        block = list(STAGES)
+        order.shuffle(block)
+        schedule.extend((name,rep) for name in block)
+    bench.dump(out/'experiment.json', dict(meta, schedule=schedule, cpus=args.cpus))
+    hashes = {}
+    rates = {s: [] for s in STAGES}
+    fields = 'stage repeat seed cpus wall_s cpu_s mean_cores maxrss_mib pairs mbps r1_sha256 r2_sha256'.split()
+    with (out/'trials.csv').open('x', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
+        writer.writeheader()
+        for idx,(name,rep) in enumerate(schedule,1):
+            meta['tools'] = {'dev':builds[name]}
+            row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
+            folder = out/'trials'/row['id']
+            if row['status'] != 'ok' or row['pairs'] != pairs:
+                raise RuntimeError(f"{folder}: {row['error'] or 'incorrect pair count'}")
+            payload = folder/'payload'
+            paths = sorted(payload.rglob('*.fastq'))
+            r1,r2 = (bench.digest(p) for p in paths)
+            if hashes.setdefault(rep, (r1,r2)) != (r1,r2):
+                raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
+            writer.writerow(dict(row, stage=name, r1_sha256=r1, r2_sha256=r2))
+            stream.flush()
+            print(f"{idx}/{len(schedule)} {name:8} pass {rep}: {row['mbps']:.2f} Mb/s", flush=True)
+            if rep:
+                rates[name].append(row['mbps'])
+            shutil.rmtree(payload)
+    previous = median(rates['base'])
+    with (out/'summary.csv').open('x', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['stage','median_mbps','min_mbps','max_mbps','step_pct','vs_base_pct'])
+        for name, values in rates.items():
+            speed = median(values)
+            writer.writerow([name, speed, min(values), max(values),
+                             100*(speed/previous-1), 100*(speed/median(rates['base'])-1)])
+            print(f'{name:8} {speed:7.2f} Mb/s, {100*(speed/previous-1):+.2f}% from previous')
+            previous = speed
+
+
+if __name__ == '__main__':
+    main()

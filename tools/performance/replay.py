@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Stress exact replay with indels, artifacts, mixed orientation and short final blocks."""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+from stages import ROOT, STAGES
+
+
+def check(path, length):
+    opener = gzip.open if path.suffix == '.gz' else open
+    with opener(path, 'rb') as f:
+        data = f.read()
+    lines = data.splitlines()
+    if not lines or len(lines) % 4:
+        raise ValueError(f'Truncated or empty {path}')
+    for i in range(0, len(lines), 4):
+        name, seq, plus, q = lines[i:i+4]
+        if (not name.startswith(b'@') or plus != b'+' or len(seq) != length
+                or len(q) != length or min(q) < 33 or max(q) > 112):
+            raise ValueError(f'Invalid record at {path} line {i+1}')
+    return len(lines)//4, hashlib.sha256(data).hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
+    args = p.parse_args()
+    env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        ref = base/'ref.fa'
+        rng = random.Random(4307)
+        with ref.open('w') as f:
+            for index in range(3):
+                f.write(f'>record_{index}_with_a_long_label\n')
+                for _ in range(360):
+                    f.write(''.join(rng.choices('ACGTN', weights=[99,99,99,99,1], k=100))+'\n')
+        for paired,mode,length in [(False,'Single',37),(True,'Single',149),
+                                   (False,'Bulk',150),(True,'Bulk',150)]:
+            expected = None
+            for threads in (1,4,8):
+                for name in STAGES:
+                    folder = base/f'{mode}-{length}-{paired}-{threads}-{name}'
+                    cfg = base/'settings.txt'
+                    settings = dict(sequencing_protocol='WGS', enable_sdd_damage=False,
+                        enable_mutagen=False, genome_ploidy='haploid',
+                        reference_genome_FASTAfile=ref, output_directory_path=folder,
+                        number_of_cells_in_sample=1, number_of_cells_to_sequence=1,
+                        single_or_bulk_sequencing=mode, illumina_sequencer='HiSeq2500_v150',
+                        read_length=length, do_paired_end_sequencing=paired, random_seed=271828,
+                        total_read_coverage=3, compress_output=(threads==4),
+                        read_artifacts_rate=0.25, fraction_of_other_oriented_read_pairs=0.5,
+                        read1_insertion_error_rate=0.02, read1_deletion_error_rate=0.03,
+                        read2_insertion_error_rate=0.03, read2_deletion_error_rate=0.02,
+                        coverage_distribution='Uniform', degree_of_GC_bias=0,
+                        fragments_per_job=73, total_thread_budget=threads,
+                        number_of_threads=threads, segment_memory_budget_mib=8,
+                        make_summary_report=False)
+                    cfg.write_text(''.join(f'{k} = {v}\n' for k,v in settings.items()))
+                    run = subprocess.run([(args.bins/name/'RadiSeq').resolve(), cfg], env=env,
+                                         cwd=base, capture_output=True, text=True, timeout=60)
+                    if run.returncode:
+                        raise RuntimeError(run.stdout+run.stderr)
+                    manifest = json.loads((folder/'simulation_manifest.json').read_text())
+                    files = sorted(folder.glob('*.fastq*'))
+                    results = [check(path,length) for path in files]
+                    if (len(files) != 1 + paired or manifest['status'] != 'complete'
+                            or sum(n for n,_ in results) != sum(manifest['reads_per_cell'])):
+                        raise ValueError(f'Unexpected output for {folder}')
+                    if expected is None:
+                        expected = results
+                    if expected != results:
+                        raise ValueError(f'Replay mismatch for {folder}: {expected} != {results}')
+            print(f'PASS {mode} paired={paired} length={length} across 6 builds and 3 budgets')
+
+
+if __name__ == '__main__':
+    main()

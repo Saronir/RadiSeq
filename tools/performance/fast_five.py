@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Run RadiSeq-Bench with only the five retained tools and a fresh dev binary."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ('dev', 'original', 'modern', 'randomreadsmg', 'ngsngs')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--suite', type=Path, default=Path.home()/'Downloads/RadiSeq-Bench')
+    p.add_argument('--variant', choices=('native','portable','lto'), default='lto')
+    p.add_argument('--out', type=Path, required=True)
+    p.add_argument('--cpus', default='16')
+    p.add_argument('--profile', choices=('smoke','quick','standard','large'), default='standard')
+    p.add_argument('--repeats', type=int, default=3)
+    p.add_argument('--memory', type=int, default=96)
+    p.add_argument('--jobs', type=int, default=6)
+    a = p.parse_args()
+    suite = a.suite.resolve()
+    out = a.out.resolve()
+    if out.exists() or a.jobs < 1 or a.repeats < 1:
+        p.error('Use a fresh output path and positive jobs and repeats')
+    specs = json.loads((suite/'tools.json').read_text())
+    cfg = {name: specs[name] for name in TOOLS if name != 'dev'}
+    subprocess.run(['make','-B','-f','Makefile.native','-j',str(a.jobs),
+                    'CXX=g++','PERF='+a.variant,'all'], cwd=ROOT, check=True)
+    revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=ROOT, text=True).strip()
+    if subprocess.check_output(['git','status','--porcelain','--','source','include',
+                                'Makefile.native','radiSeqData'], cwd=ROOT):
+        revision += '-local'
+    cfg['dev'] = dict(exe=str(ROOT/'objects-native'/a.variant/'RadiSeq'),
+                      version=revision+'-'+a.variant, data=str(ROOT/'radiSeqData'))
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp)/'tools.json'
+        config.write_text(json.dumps(cfg, indent=2))
+        for f in ('packages.txt', 'packages-bbmap.txt'):
+            if (suite/f).exists():
+                shutil.copyfile(suite/f, config.parent/f)
+        subprocess.run(['bash', 'run.sh', '--config', str(config), '--tools', ','.join(TOOLS),
+                        '--profile', a.profile, '--cpus', a.cpus, '--warmups', '1',
+                        '--repeats', str(a.repeats), '--memory', str(a.memory),
+                        '--out', str(out)], cwd=suite, check=True)
+
+
+if __name__ == '__main__':
+    main()

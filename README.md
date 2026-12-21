@@ -254,3 +254,7 @@ make validation-suite VALIDATION_ARGS='--out integration-results/quick --threads
 ```
 
 For release testing, add `--profile standard --bio full --regression` after installing the validation environment. The default quick suite is simulation-only; it is not a downstream bioinformatics pass.
+
+## Performance experiments
+
+See [the build and benchmarking guide](tools/performance/README.md) for native builds, CPU profiling, per-change validation and the five-tool comparison.
