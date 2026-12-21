@@ -627,3 +627,9 @@ with `python3 tools/performance/plot_7700x.py` using Matplotlib.
 Standalone layout and identity now share one streaming FASTA metadata and
 raw SHA-256 pass. Keep both identifier checks, all copy orders and the
 independent SDD length checks. The path API remains available for INDUCE.
+
+## Phase 7b — FASTA letter runs
+
+Count uninterrupted ASCII-letter spans with a vectorizable reduction.
+Use the original scalar checks for mixed whitespace, malformed data and
+headers. Limit each attempt to one line or the current 1 MiB input block.

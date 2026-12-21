@@ -1,3 +1,4 @@
+#include "fasta_span.h"
 #include "run_integrity.h"
 #include <openssl/evp.h>
 #include <algorithm>
@@ -72,6 +73,20 @@ ReferenceScan scan_reference(const std::string& path,bool standalone){
         for(std::size_t i=0;i<n;++i){const unsigned char c=buf[i];
             if(c=='\n'){if(header)end_header();line_start=true;continue;}
             if(line_start&&c=='>'){if(!records.empty()&&!records.back().second)throw std::runtime_error("Empty FASTA record");header=true;token_done=false;id.clear();line_start=false;continue;}
+            // Try once per line or buffer boundary. Mixed whitespace, CRLF
+            // and malformed fragments fall through to the scalar parser.
+            if((line_start || i==0) && !header && !records.empty()){
+                const auto run=fasta_letter_run(buf.data()+i,n-i);
+                if(run){
+                    auto& length=records.back().second;
+                    if(length>std::numeric_limits<long>::max()-static_cast<long>(run))
+                        throw std::overflow_error("FASTA chromosome length overflow");
+                    length+=static_cast<long>(run);
+                    line_start=false;
+                    i+=run-1;
+                    continue;
+                }
+            }
             line_start=false;
             const bool space=c==' '||c=='\t'||c=='\r'||c=='\v'||c=='\f';
             if(header && standalone && !layout_done){
