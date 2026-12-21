@@ -1119,3 +1119,47 @@ and fd as the candidate for confirmation. No simulator settings changed.
 The read-only review checks matched trial summaries and reports how writer
 CPU, off-CPU time and host dirty pages changed through each Phase 11 trace.
 The detailed Ryzen window files remain on the benchmark host.
+
+### Ryzen window review
+
+The reported [time windows](results/phase11-7700x-windows-summary.csv)
+for phase11-20261220-230034-659191 cover 16 groups of blocks at 20×
+and 62 at 80×, summarized in four chronological parts per depth.
+The review found ext4 for both result directories and matched both mate
+digests across phases 11 and 12 for one shared reference, pair count
+and seed. At 80× the first and last parts emitted 5.49 and 5.60 GB,
+respectively. Writer CPU time went from 1.276 to 1.172 s while time off
+CPU during writes rose from 0.051 to 2.161 s. The host dirty-page ratio
+rose from 61.9% to 80.4% of the sampled threshold. Those measurements
+are consistent with writeback pressure. They do not identify the device
+limit or isolate descheduling from I/O waits.
+
+## Phase 13 · Paired file completion and space reservation
+
+A disposable build of 3036be6 measures per-mate close, pool dispatch delay,
+FASTQ sync, full commit and block-device write counters. It compares
+finish, fd and fd with space reserved at open. The last arm uses known
+mate sizes from an earlier verified run as a diagnostic. No production
+code or output guarantees changed.
+
+### Local workflow check
+
+The [8-CPU Linux run](results/phase13-quick-timing.csv) used the saved
+Phase 12 quick profile (30 Mb, 10×, one million PE150 pairs, about 0.70 GB
+per process). Each path occupied each position once over three seeds.
+All nine runs reproduced the original paired SHA-256 values. A separate
+three-way smoke run passed. The trace parser rejects missing reservations,
+bad counts, invalid times, missing syncs and missing snapshots.
+
+| Path | Median wall s | Concurrent close s | Commit s | Pipeline end through commit s |
+|---|---:|---:|---:|---:|
+| finish | 1.2167 | 0.0593 | 0.1430 | 0.1998 |
+| fd | 1.0205 | 0.0001 | 0.2251 | 0.2268 |
+| reserve | 1.1953 | 0.0002 | 0.2181 | 0.2201 |
+
+Medians are computed independently. The fd path finished sooner than
+finish for each seed. Reservation cost 47, 244 and 358 ms end to end
+relative to fd. Almost the entire output appeared in device counters
+after the pipeline on this small workload, unlike the sustained Ryzen
+workload where the writer spent substantial time off CPU. The 120 Mb
+80× Phase 13 result on the 7700X remains pending.

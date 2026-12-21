@@ -890,3 +890,64 @@ median sampled ratio of host dirty pages to the kernel dirty threshold.
 Writeback MiB is the largest sampled value. These are system-wide snapshots.
 They cannot identify a device bottleneck by themselves. The filesystem
 type is queried at review time, which may differ if results were moved.
+
+## Phase 13 · Does reservation reduce end-to-end write time?
+
+Run from the repository root on the original Linux benchmark host.
+
+```bash
+python3 tools/performance/phase13.py --p12 integration-results/phase12-20261220-231450
+```
+
+Omit --p12 to use the latest Phase 12 directory. The runner needs the original
+experiment.json, trials.csv, synthetic.fa and fragments.txt plus the same
+CPU affinity, data files and RadiSeq-Bench v1.1 installation. Use --suite
+to override ~/Downloads/RadiSeq-Bench. Each invocation rebuilds a temporary
+native LTO copy of 3036be6. Its C++ instrumentation exists only inside the
+temporary source tree. The runner uses no elevated privileges, leaves
+system writeback settings alone and keeps the original results intact.
+
+The default replays the first timed seed once per path on the same filesystem.
+For the sustained experiment, allow 30 GB free for one trial and approximately
+67.5 GB total FASTQ writes. No warmups run. This single three-way comparison
+can reveal where time moved. It cannot establish a speed ranking. If needed,
+--rounds 3 rotates positions over the first three timed seeds and writes
+approximately 202.5 GB in total. Output files are hashed outside the timer
+and deleted after each process. SHA-256 values for both mates and lengths
+must match the previously audited Phase 12 output. The original structural
+audit can therefore be reused.
+
+| Mode | What changes |
+|---|---|
+| finish | Phase 12 stream writer with parallel close |
+| fd | Original file descriptor and one writev per mate per block |
+| reserve | Same fd path with space reserved on each empty partial file |
+
+The reservation uses Linux fallocate with FALLOC_FL_KEEP_SIZE and half
+the prior total FASTQ size per mate. This is specific to matched, equal-size
+paired outputs. The runner verifies the logical files remain empty at
+reservation and checks their final sizes and hashes. Unsupported reservations
+fail explicitly. Allocation time counts toward wall time. The normal close,
+file synchronization and transaction protocol are preserved.
+
+Read timing.csv and each trial's windows.csv in the new Phase 13 directory.
+
+- Compare reserve with fd for preallocation. Compare fd with finish for the
+  existing descriptor path. Use wall_s as the end-to-end measurement.
+- r1_close_s and r2_close_s are the two actual seal durations. They overlap.
+  r2_dispatch_s measures submission through pool task entry. close_s spans
+  both calls and the wait for the second task. r1_sync_s and r2_sync_s
+  measure the file synchronization calls inside commit_s. tail_s covers
+  pipeline end through commit, including publishing links and intervening
+  work. Do not add these durations together.
+- Each Q window covers roughly one quarter of the output bytes. Logical
+  GB/s uses accepted FASTQ bytes per elapsed interval. Device GB/s uses
+  deltas in Linux /proc/diskstats field 7 after the device name for the
+  output filesystem's major and minor numbers, in 512-byte sectors.
+  tail_device_GB measures sectors written between pipeline end and commit
+  completion. These counters include other I/O on the same device and can
+  reflect a partition or virtual volume. Missing or decreasing counters are
+  reported as unavailable. They cannot establish a physical SSD ceiling.
+- Linux references for [device statistics](https://docs.kernel.org/admin-guide/iostats.html),
+  [sector units](https://docs.kernel.org/block/stat.html) and
+  [space reservation](https://man7.org/linux/man-pages/man2/fallocate.2.html).
