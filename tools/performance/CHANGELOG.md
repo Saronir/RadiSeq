@@ -592,3 +592,32 @@ should be scaled by its percentage. Add --head-to-head to fast_five.py
 for fresh, uninstrumented RadiSeq and NGSNGS comparisons. Launcher tests
 verified the selection, temporary configuration and round order. NGSNGS
 was unavailable on the development VM, so no new cross-tool speed is claimed.
+
+### Phase 6 head-to-head · Ryzen 7 7700X, 16 logical CPUs
+
+User-reported standard benchmark with six measured rounds, alternating
+which tool ran first. Warmups (774.20 Mbp/s for RadiSeq and 705.94 for
+NGSNGS) are excluded from the summaries. Both tools emitted 8,000,000
+pairs of 150 bp reads in every trial from a 120 Mb synthetic reference
+at 20× with uncompressed FASTQ.
+
+| Tool and model | Median Mbp/s | Range | Median wall s | Median peak RSS MiB |
+|---|---:|---:|---:|---:|
+| RadiSeq dev, HiSeq2500 v150 | 686.96 | 670.44–696.65 | 3.494 | 707.1 |
+| NGSNGS, L150 empirical | 678.85 | 660.33–712.57 | 3.535 | 1,037.0 |
+
+RadiSeq had the higher sample median by 8.11 Mbp/s (+1.19%). Each tool
+won three rounds. The mean within-round difference was +1.51 Mbp/s
+for RadiSeq, with a sample standard deviation of 21.90 Mbp/s. This run
+does not establish a consistent speed advantage. The median peak RSS
+was 329.9 MiB lower for RadiSeq (31.8%). Linux wait4 reports a high-water
+mark, not a sum over child processes.
+
+The error models differ. Equal pair counts alone do not establish matched
+read fidelity, output byte counts or storage durability. The pasted report
+did not include quality.csv or per-run RSS. Preserve those and the original
+experiment metadata alongside any publication results.
+
+[Reported trial rates](results/phase6-7700x-paired.csv) include round zero
+for provenance. Regenerate the paired figure from the repository root
+with `python3 tools/performance/plot_7700x.py` using Matplotlib.
