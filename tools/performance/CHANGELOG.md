@@ -33,3 +33,53 @@ The ID experiment lost three of five paired rounds to the template buffer
 build, with a 1.20% lower median. The small difference could reflect noise.
 Retain the original ID code for simplicity. Commit f21282c remains an
 experiment in the six-build script. The checked-out engine matches 137c57d.
+
+## 2026-12-20 · Matched benchmark and regression results
+
+GCC 14.2, AMD EPYC 9V74 virtual machine, CPUs 0–7, four read workers.
+RadiSeq-Bench v1.1 quick, synthetic 30 Mb reference with 16 contigs, 10×,
+1,000,000 pairs per trial at 2 × 150 bp, HiSeq2500_v150, bulk WGS,
+uncompressed FASTQ, 4,096 fragments per job, automatic in-flight limit,
+96 MiB segment budget. Each pass used all six builds in shuffled order
+(order seed 83). Seed 424242 was the warmup, 424243–424247 were timed.
+Throughput includes startup and output. Validation ran after the timer.
+
+| Cumulative stage | Median Mb/s | Range Mb/s | vs prior | Median CPU s | Median peak RSS MiB |
+|---|---:|---:|---:|---:|---:|
+| Portable -O3 | 95.00 | 78.14–98.36 | — | 10.13 | 184.64 |
+| Native | 98.95 | 87.12–104.41 | +4.16% | 9.41 | 184.73 |
+| Native + LTO | 97.15 | 84.45–106.68 | −1.82% | 10.00 | 183.16 |
+| Quality encoding | 99.49 | 87.61–106.53 | +2.41% | 9.72 | 183.23 |
+| Template buffers (retained) | 102.31 | 88.25–107.85 | +2.84% | 9.43 | 186.69 |
+| ID experiment (reverted) | 101.08 | 85.07–103.25 | −1.20% | 9.48 | 185.32 |
+
+The retained build beat the portable baseline in 5/5 matched trials
+(+4.23% to +12.94% per pair, +7.70% comparing medians). Median peak RSS
+rose by about 2 MiB. Ranges overlap. Five trials on a shared VM give limited
+evidence for individual steps. In particular, LTO alone was inconclusive.
+Phase 2 was tested cumulatively with LTO. The same engine without LTO is
+available via PERF=native. Repeat on the 7700X before publishing comparisons.
+The 120 Mb, 20× desktop workload is a separate experiment.
+
+- All 36 runs passed the manifest and FASTQ audits. For every seed, SHA-256
+  matched for R1 and R2 across all six builds. The selected executable also
+  matched the rebuilt branch binary by SHA-256.
+- 72 additional simulations passed exact decompressed replay. Four fixtures
+  cover single and bulk cells, single and paired ends, 37/149/150 bp, gzip,
+  ambiguous bases, mixed orientations, artifacts, elevated indel rates and
+  73-fragment jobs. Each used all six builds at 1, 4 and 8 threads.
+- Both default and selected LTO builds passed the sequencing, genome edit map,
+  SDD edit map, simulation modes, mutation replay, INDUCE-seq and release safety
+  tests. GCC reported 32-byte and 64-byte vector paths at sequencing.cpp:123
+  in the native compilation diagnostic.
+- Single-worker gprof samples on a separate 6 Mb, 12× workload attributed
+  30.06% to quality sampling, 34.36% to base-call errors and 16.56% to
+  reverse complements before phase 2. The retained build showed 39.47%,
+  32.24% and 20.39%, respectively. These are shares of separate short
+  instrumented runs. Inlining and sampling affect attribution.
+- The five-tool wrapper passed a mocked configuration test. No cross-tool
+  timings were collected in this experiment. The wrapper excludes wgsim,
+  Sandy and classic ART while keeping art_modern.
+
+[Raw trial metrics and digests](results/epyc-quick.csv) ·
+[Build hashes and schedule](results/epyc-quick.json)

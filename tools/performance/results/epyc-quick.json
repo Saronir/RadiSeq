@@ -1,0 +1,236 @@
+{
+  "options": {
+    "profile": "quick",
+    "memory": 96,
+    "seed": 424242,
+    "timeout": 3600,
+    "keep": true,
+    "repeats": 5,
+    "warmups": 1
+  },
+  "cpu_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "pairs": 1000000,
+  "builds": {
+    "base": {
+      "version": "base",
+      "sha256": "3eca9a43d850947bf5e731ec4977bcc52c8dd9b94f99e6772ec5a2536ae6a5ab",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "native": {
+      "version": "native",
+      "sha256": "76fcb2dfa3318e0d38c5aa49aebff4fc84ec65607732b562ca4e16ac6bb43091",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "lto": {
+      "version": "lto",
+      "sha256": "c44fd15f8f37b4e9f1fc4635c59acbb8d35b3fb75340bbab27f4f45e7d88ab9c",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "encode": {
+      "version": "encode",
+      "sha256": "300935eef814bae66ef9c2298c414a4bf9c5eaab27726fd50b81e5f3f8eb3e5c",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "buffers": {
+      "version": "buffers",
+      "sha256": "04a1c3f90c5d500f74971e3aa8386b87be35186831df0f97078068efa8d01ab3",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "ids": {
+      "version": "ids",
+      "sha256": "2e348283662d9d5583ef3e9af21667f7d7b2e3ec3d4bcf2e6b0594e84f33eecf",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    }
+  },
+  "reference_sha256": "a6d5f47158e06a993634f05770539d76bbd5815505e765936fffb711273df95d",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "schedule": [
+    [
+      "lto",
+      0
+    ],
+    [
+      "native",
+      0
+    ],
+    [
+      "buffers",
+      0
+    ],
+    [
+      "base",
+      0
+    ],
+    [
+      "ids",
+      0
+    ],
+    [
+      "encode",
+      0
+    ],
+    [
+      "encode",
+      1
+    ],
+    [
+      "lto",
+      1
+    ],
+    [
+      "buffers",
+      1
+    ],
+    [
+      "native",
+      1
+    ],
+    [
+      "ids",
+      1
+    ],
+    [
+      "base",
+      1
+    ],
+    [
+      "ids",
+      2
+    ],
+    [
+      "encode",
+      2
+    ],
+    [
+      "native",
+      2
+    ],
+    [
+      "buffers",
+      2
+    ],
+    [
+      "base",
+      2
+    ],
+    [
+      "lto",
+      2
+    ],
+    [
+      "buffers",
+      3
+    ],
+    [
+      "base",
+      3
+    ],
+    [
+      "encode",
+      3
+    ],
+    [
+      "native",
+      3
+    ],
+    [
+      "ids",
+      3
+    ],
+    [
+      "lto",
+      3
+    ],
+    [
+      "buffers",
+      4
+    ],
+    [
+      "lto",
+      4
+    ],
+    [
+      "ids",
+      4
+    ],
+    [
+      "base",
+      4
+    ],
+    [
+      "native",
+      4
+    ],
+    [
+      "encode",
+      4
+    ],
+    [
+      "native",
+      5
+    ],
+    [
+      "base",
+      5
+    ],
+    [
+      "buffers",
+      5
+    ],
+    [
+      "ids",
+      5
+    ],
+    [
+      "lto",
+      5
+    ],
+    [
+      "encode",
+      5
+    ]
+  ],
+  "cpus": 8,
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "suite_files": {
+    "bench.py": "46aa5a14c2d8647f45ba59fa29ffd63bdc0969d3ebf4e9b140826099ff8281a6",
+    "adapters.py": "49fc563cb3703044ef611c8e43895adf2525fc9ab74aed215eff847443eeb2ed",
+    "audit.cpp": "79503417b29a7302d6588d81d8cd9cc979a59c18abbd9580767bf8502ff492dc"
+  },
+  "order_seed": 83
+}

@@ -37,7 +37,7 @@ python3 tools/performance/stages.py --profile standard --cpus 16 --out integrati
 | lto | ec38ca0 | -flto=auto |
 | encode | 3ca6e14 | Contiguous quality encoding |
 | buffers | 137c57d | Reusable read templates and reverse buffers |
-| ids | f21282c | Reusable identifier prefix and decimal buffer |
+| ids | f21282c | Reusable identifier experiment, reverted after measurement |
 
 One pass uses a shared seed across all six builds in shuffled order.
 The runner times simulation through file close, then checks the completion
