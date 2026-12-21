@@ -1,6 +1,7 @@
 // Check the entire probability law without Monte Carlo tolerances. The only
 // possible change points are the CDF keys or the per-column alias cutoffs.
 #include "fileio.h"
+#include "fasta_bytes.h"
 #include "quality_sampler.h"
 #include "random_generator.h"
 #include <algorithm>
@@ -17,6 +18,22 @@ static void require(bool ok, const char* message) {
 }
 
 static void check_row(const QualityCdf& row) {
+    const IndexedRow index(row);
+    auto check = [&](unsigned draw) {
+        auto expected=std::lower_bound(row.begin(),row.end(),draw,
+            [](const auto& e,unsigned x){return e.first<x;});
+        require(expected!=row.end() && index.sample(row,draw)==expected->second,
+                "indexed quality differs at interval endpoint");
+    };
+    // The only possible transitions are CDF or bucket boundaries.
+    for (unsigned lo=2; lo<=outcomes+1; lo+=IndexedRow::width) {
+        check(lo);
+        check(std::min(lo+IndexedRow::width-1,outcomes+1));
+    }
+    for (const auto& entry:row) {
+        if (entry.first>=2) check(entry.first);
+        if (entry.first<=outcomes) check(entry.first+1);
+    }
     const AliasRow table(row);
     std::array<unsigned,80> observed{}, expected{};
     const unsigned n = table.columns.size();
@@ -55,22 +72,72 @@ static void check_profile(const QualityProfile& profile) {
     for (const auto& row : profile) check_row(row);
     const Sampler binary(profile,Method::binary), alias(profile,Method::alias);
     const Sampler vectorized(profile,have_avx2()?Method::avx2:Method::binary);
-    std::vector<short> a,b,c;
+    const Sampler indexed(profile,Method::indexed);
+    std::vector<short> a,b,c,d;
     std::vector<AliasRow> tables;
     for (const auto& row : profile) tables.emplace_back(row);
-    rng::local_mt.assign(4,std::mt19937(87126));
+    rng::local_mt.assign(5,std::mt19937(87126));
     for (int rep=0; rep<256; ++rep) {
         binary.fill(a,profile.size(),0);
         vectorized.fill(b,profile.size(),1);
         alias.fill(c,profile.size(),2);
+        indexed.fill(d,profile.size(),4);
+        require(a==d,"indexed changed seeded quality scores");
         require(a==b,"AVX2 changed seeded quality scores");
         for (std::size_t i=0; i<profile.size(); ++i)
             require(c.at(i)==tables[i].sample(rng::rand_int(2,10000001,3)),"wrong alias cycle");
     }
-    for (int i=1; i<4; ++i) require(rng::local_mt[0]==rng::local_mt[i],"RNG consumption changed");
+    for (int i=1; i<5; ++i) require(rng::local_mt[0]==rng::local_mt[i],"RNG consumption changed");
+
+    std::seed_seq seed{3,1,4,1,5,9};
+    std::mt19937 oracle(seed);
+    for (auto& worker:rng::local_mt) worker.seed_read(seed,true);
+    std::uniform_int_distribution<int> dist(2,outcomes+1);
+    for (unsigned rep=0; rep<300; ++rep) {
+        const auto n=rep%3 ? profile.size() : rep%profile.size();
+        indexed.fill(a,n,0);
+        vectorized.fill(b,n,1);
+        require(a.size()==n && a==b,"bulk quality vectors differ");
+        for (std::size_t i=0;i<n;++i) {
+            const auto draw=static_cast<unsigned>(dist(oracle));
+            auto hit=std::lower_bound(profile[i].begin(),profile[i].end(),draw,
+                [](const auto& e,unsigned x){return e.first<x;});
+            require(hit->second==a[i],"bulk quality differs from standard engine");
+        }
+        const auto word=oracle();
+        require(rng::local_mt[0]()==word && rng::local_mt[1]()==word,"bulk stream drifted");
+    }
+}
+
+static void check_fasta() {
+    const auto& table=radiseq::fasta_bytes();
+    std::string input=">mixed description\r\n", original, upper;
+    for (int c=0;c<256;++c) {
+        require(table[c].space==bool(std::isspace(c)) && table[c].alpha==bool(std::isalpha(c))
+                && table[c].upper==static_cast<char>(std::toupper(c)),"byte table mismatch");
+        if (!c || c=='>') continue;
+        input+=char(c);
+        if (!std::isspace(c)) {
+            original+=char(c);
+            upper+=static_cast<char>(std::toupper(c));
+        }
+    }
+    const auto end=input.size();
+    input+=">empty\n>last\nacgtN";
+    for (bool normalize:{false,true}) {
+        std::size_t pos=0;
+        std::string id,seq;
+        require(getNextChromSeq_MM(input.data(),input.size(),pos,seq,id,true,normalize) &&
+                seq==(normalize?upper:original) && id==">mixed description" && pos==end,"mapped byte scan");
+        require(getNextChromSeq_MM(input.data(),input.size(),pos,seq,id,true,normalize) &&
+                seq.empty() && id==">empty","mapped empty record");
+        require(getNextChromSeq_MM(input.data(),input.size(),pos,seq,id,false,normalize) &&
+                seq==(normalize?"ACGTN":"acgtN") && pos==input.size(),"mapped final record");
+    }
 }
 
 int main() try {
+    check_fasta();
     std::size_t profiles=0, cycles=0;
     for (const auto& item : std::filesystem::directory_iterator("radiSeqData")) {
         const auto name = item.path().filename().string();
@@ -91,6 +158,7 @@ int main() try {
             row.emplace_back(1+(j+1)*outcomes/n,j);
         edges.push_back(std::move(row));
     }
+    edges.push_back({{1,0},{65537,1},{65538,2},{65539,3},{65540,4},{10000001,79}});
     check_profile(edges);
     std::cout << "PASS " << profiles << " profiles, " << cycles << " cycles, "
               << edges.size() << " custom cycles, AVX2=" << have_avx2() << '\n';
