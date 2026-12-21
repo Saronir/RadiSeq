@@ -774,3 +774,22 @@ selection on indexed pending standard runs on the target processor.
 [End-to-end trials](results/phase8-trials.csv) ·
 [Summary](results/phase8-summary.csv) ·
 [Quality draws](results/phase8-micro.csv)
+
+### Phase 8 · Ryzen 7 7700X, 16 logical CPUs
+
+User-reported standard run `phase8-20261220-211254`. 120 Mb at 20×,
+8 million PE150 pairs. Six balanced rounds with one excluded warmup
+per configuration. [Trial rates](results/phase8-7700x-trials.csv) retain
+the displayed precision.
+
+| Stage | Median Mbp/s | Wall ms | RSS MiB | R1 M/s | R2 M/s | Paired ms saved | Wins vs phase 7 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| phase7 | 848.23 | 2829.81 | 416.0 | 477.31 | 494.15 | — | — |
+| simd256 | 831.65 | 2885.94 | 415.8 | 651.57 | 664.74 | −24.46 | 2/6 |
+| simd512 | 847.21 | 2833.19 | 413.5 | 664.45 | 663.40 | −33.65 | 2/6 |
+
+Quality draws per second improved by 34–39% on a single CPU. Neither
+width produced a repeatable end-to-end gain. Keep indexed quality as
+the default and use the phase 8 executable with indexed sampling as
+the next baseline. Relative to 2829.81 ms, reaching 1,000 Mbp/s on this
+workload would require saving 429.81 ms.
