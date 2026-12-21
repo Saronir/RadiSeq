@@ -1,22 +1,40 @@
-# Standalone C++17 build with no OpenMP dependency. Kept separate from
-# existing downstream Makefiles (their contents can differ between branches).
+# Default build unchanged. PERF builds use separate objects and executables.
 CXX ?= g++
 CXXFLAGS ?= -O2
 CPPFLAGS += -Iinclude
 CXXFLAGS += -std=c++17 -pthread
 LDLIBS += -pthread -lz -lcrypto
 OBJDIR ?= objects-native
+TARGET := RadiSeq
+ifneq ($(PERF),)
+ifeq ($(filter $(PERF),portable native lto profile),)
+$(error PERF must be portable, native, lto or profile)
+endif
+OBJDIR := objects-native/$(PERF)
+TARGET := $(OBJDIR)/RadiSeq
+override CXXFLAGS := -O3 -std=c++17 -pthread
+ifneq ($(PERF),portable)
+# Keep rounding of separate multiply/add operations in seeded simulations.
+override CXXFLAGS += -march=native -ffp-contract=off
+endif
+ifeq ($(PERF),lto)
+override CXXFLAGS += -flto=auto
+endif
+ifeq ($(PERF),profile)
+override CXXFLAGS += -g1 -pg
+endif
+endif
 SOURCES := $(wildcard source/*.cpp)
 OBJECTS := $(patsubst source/%.cpp,$(OBJDIR)/%.o,$(SOURCES))
 DEPS := $(OBJECTS:.o=.d)
 
 .PHONY: all clean
-all: RadiSeq
-RadiSeq: $(OBJECTS)
+all: $(TARGET)
+$(TARGET): $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o $@
-$(OBJDIR)/%.o: source/%.cpp
+$(OBJDIR)/%.o: source/%.cpp Makefile.native
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 -include $(DEPS)
 clean:
-	rm -rf $(OBJDIR) RadiSeq
+	rm -rf $(OBJDIR) $(TARGET)

@@ -1,0 +1,11 @@
+# WGS performance log
+
+Base revision `cfd7a2c3a839642b575427012d50453721ff1394` on `radiseq-3.0-dev`.
+
+## Phase 1 · Build variants and CPU profiling
+
+- Keep the normal build and its flags. Isolate portable GCC -O3, native,
+  native with link-time optimization, and gprof binaries in separate directories.
+- Disable floating-point contraction for native builds. Keep RNG algorithms,
+  seed assignment and probability tables unchanged.
+- Use gprof only for attribution. Exclude instrumentation from throughput results.
