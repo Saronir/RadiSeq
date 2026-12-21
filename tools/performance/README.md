@@ -711,3 +711,48 @@ RADISEQ_BASE_CALL=avx512 RADISEQ_REVERSE_COMPLEMENT=avx2 RADISEQ_FASTQ_MODE=fini
 Change the sampler to `simd512` to reproduce the other profiled setting.
 The compiled executables are native to the build machine and tied to
 the pinned source. Rebuild after changing the source or CPU target.
+
+## Fixed-reference comparison after phase 10
+
+Run these separately on the same filesystem from the same checkout. The
+following subshell keeps the 7700X phase 9 control settings local to the run.
+
+```bash
+(
+  set -e
+  export RADISEQ_QUALITY_SAMPLER=indexed RADISEQ_FASTQ_MODE=finish
+  export RADISEQ_REVERSE_COMPLEMENT=avx2 RADISEQ_BASE_CALL=avx512
+  for profile in standard sustained; do
+    python3 tools/performance/fast_five.py --profile "$profile" --cpus 16 --repeats 5 \
+      --out "integration-results/five-$profile-$(date +%Y%m%d-%H%M%S)"
+  done
+)
+```
+
+| Profile | Reference | Coverage | PE150 pairs per process | Approximate cumulative FASTQ writes |
+|---|---:|---:|---:|---:|
+| standard | 120 Mb | 20× | 8 million | 204 GB |
+| sustained | 120 Mb | 80× | 32 million | 816 GB |
+
+The estimates use 850 bytes per pair across 30 processes per profile.
+Actual sizes depend on the headers. Plan for at least 35 GB free for the
+longer run. The suite removes trial FASTQs after validation. Run standard
+alone first if cumulative writes are a concern. The original large profile
+changes reference size as well as depth.
+
+RadiSeq-Bench v1.1 uses a private copy of its scripts for sustained and
+shares the installed environment. Both runs use the same reference seed,
+one warmup per tool and five shuffled rounds. With one CPU limit and five
+tools the order seed 60278 places each tool in each position once across the
+five measured rounds. Check experiment.json for the recorded schedule and
+input hashes. RandomReadsMG uses its multithreaded seed setting. The five
+entries include two RadiSeq builds. Inspect trials.csv and quality.csv for
+counts, quality, insert sizes and output bytes before ranking. The suite
+times each process through exit with that tool's usual output guarantees.
+
+Compare wall time at equal reference size. For each tool and matched round,
+divide the difference in emitted megabases by the difference in seconds
+to estimate incremental Mbp/s. Check the spread across rounds. The slope
+includes output costs and can change when writes exceed available cache.
+Separate read-generation timing requires profiling. Use the standard and
+sustained end-to-end rates as the primary results.

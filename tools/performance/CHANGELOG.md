@@ -948,3 +948,31 @@ applied to the 7700X. The target on the standard workload remains
   balanced order, counts, quality summaries, mate hashes and FASTQ bytes.
 
 [Trials](results/phase10-trials.csv) · [Summary](results/phase10-summary.csv)
+
+### Phase 10 on Ryzen 7 7700X and follow-up comparison
+
+Reported run `phase10-20261220-214529` used 16 CPUs, a 120 Mb synthetic
+reference at 20× and eight million PE150 pairs per process. Each configuration
+had one warmup followed by four timed rounds. The [trial rates](results/phase10-7700x-trials.csv)
+are rounded console values. Wall and CPU medians below come from the original
+summary. The median rate and median wall time are computed independently.
+
+| Build and quality sampler | Mbp/s | Wall ms | CPU s | Peak RSS MiB | GB/s |
+|---|---:|---:|---:|---:|---:|
+| Native LTO, indexed | 838.07 | 2866.70 | 17.779 | 369.2 | 1.96 |
+| PGO, indexed | 841.87 | 2850.93 | 16.117 | 369.0 | 1.97 |
+| Native LTO, SIMD512 | 837.09 | 2867.10 | 15.325 | 369.1 | 1.96 |
+| PGO, SIMD512 | 861.50 | 2788.91 | 13.986 | 369.0 | 2.02 |
+
+PGO with SIMD512 won 3/4 rounds against the indexed LTO control, with
+86.54 ms median paired savings and 21.3% less median CPU time. PGO alone
+won 2/4 rounds at each fixed sampler. Keep the standard comparison on
+native LTO with indexed quality and finish. The observed wall-time change
+does not justify requiring a training step. Output backpressure is a
+hypothesis to test with a current profile.
+
+Added an optional 80× comparison on the same reference and balanced the
+five-tool order for five timed rounds at one CPU limit. No simulator code
+changed. Checked byte-identical reference and auxiliary inputs, all five
+command configurations and a scaled 6 Mb 80× RadiSeq run including the
+FASTQ audit. Full 7700X cross-tool results are pending.
