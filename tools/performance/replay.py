@@ -120,8 +120,8 @@ def main():
                             raise ValueError(f'Unexpected method for {folder}')
                     if methods:
                         check_phase6(manifest, name)
-                        if args.phase9 or args.phase10:
-                            check_output_mode(manifest, name, paired, threads)
+                        if args.phase9 or args.phase10 or args.phase12:
+                            check_output_mode(manifest, name, paired, threads, threads==4)
                         if not args.phase6:
                             check_identity(manifest, identities, hashlib.sha256(ref.read_bytes()).hexdigest())
                     # Alias preserves the distribution but permutes the draw-to-Q mapping.

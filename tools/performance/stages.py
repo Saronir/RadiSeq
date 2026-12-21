@@ -18,13 +18,17 @@ PHASE7 = dict.fromkeys(('phase6','scan','fast','template'), 'indexed')
 PHASE8 = dict(phase7='indexed', simd256='simd256', simd512='simd512')
 PHASE9 = dict.fromkeys(('phase8','buffer','finish','split'), 'indexed')
 PHASE10 = dict(phase9='indexed', pgo='indexed', lto512='simd512', pgo512='simd512')
-PHASES = dict(phase6=PHASE6, phase7=PHASE7, phase8=PHASE8, phase9=PHASE9, phase10=PHASE10)
+PHASE12 = dict.fromkeys(('control','deep','fd','batch'), 'indexed')
+MODES12 = dict(control='finish', deep='finish', fd='fd', batch='batch')
+PHASES = dict(phase6=PHASE6, phase7=PHASE7, phase8=PHASE8, phase9=PHASE9, phase10=PHASE10, phase12=PHASE12)
 SAMPLERS = {k: v for methods in PHASES.values() for k, v in methods.items()}
 ERROR_METHOD = os.environ.get('P6_BASE_CALL','avx2')
 
 
 def phase6_env(env, name):
-    if name in PHASE10:
+    if name in PHASE12:
+        env['RADISEQ_FASTQ_MODE'] = MODES12[name]
+    elif name in PHASE10:
         env['RADISEQ_FASTQ_MODE'] = 'finish'
     elif name in PHASE9:
         env['RADISEQ_FASTQ_MODE'] = 'buffer' if name == 'phase8' else name
@@ -39,9 +43,13 @@ def check_phase6(manifest, name):
         raise ValueError(f'Unexpected configuration for {name}')
 
 
-def check_output_mode(manifest, name, paired, cpus):
+def check_output_mode(manifest, name, paired, cpus, compressed=False):
     expected = 'finish' if name in PHASE10 else name
-    if name == 'phase8':
+    if name in PHASE12:
+        expected = MODES12[name] if cpus>=5 and not compressed else 'finish'
+        if not paired or cpus==1:
+            expected = 'buffer'
+    elif name == 'phase8':
         expected = None
     elif not paired or cpus == 1:
         expected = 'buffer'
@@ -60,12 +68,28 @@ def check_identity(manifest, identities, digest):
 STAGES = ('base', 'native', 'lto', 'encode', 'buffers', 'ids')
 
 
+def configure12(bench):
+    """Override the two queue settings only in the per-trial file, before timing."""
+    original=bench.command
+    def command(tool,spec,root,work,budget,seed,options):
+        argv,env=original(tool,spec,root,work,budget,seed,options)
+        if spec['version']=='deep':
+            path=Path(argv[1])
+            text=path.read_text()
+            marker='max_inflight_blocks = 0\n'
+            if text.count(marker)!=1 or 'output_queue_capacity' in text:
+                raise ValueError('Unexpected RadiSeq-Bench parameters')
+            path.write_text(text.replace(marker,'max_inflight_blocks = 96\noutput_queue_capacity = 96\n'))
+        return argv,env
+    bench.command=command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', type=Path, default=Path.home()/'Downloads/RadiSeq-Bench')
     parser.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--profile', choices=('smoke','quick','standard','large'), default='quick')
+    parser.add_argument('--profile', choices=('smoke','quick','standard','large','sustained'), default='quick')
     parser.add_argument('--cpus', type=int, default=min(16, len(os.sched_getaffinity(0))))
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
@@ -90,6 +114,12 @@ def main():
     sys.path.insert(0, str(args.suite.resolve()))
     import bench
     from adapters import inputs, PROFILES
+    if args.profile=='sustained':
+        PROFILES['sustained']=(120,80)
+    if args.phase12:
+        if args.cpus<5:
+            parser.error('Phase 12 requires at least five CPUs')
+        configure12(bench)
     cpus = bench.cpu_order()
     if not 1 <= args.cpus <= len(cpus) or args.repeats < 1 or args.memory < 1:
         parser.error('Invalid CPU, repeat or memory setting')
@@ -129,6 +159,10 @@ def main():
     if methods:
         meta.update(quality_samplers=methods, reverse_complement='avx2', base_call_method=ERROR_METHOD,
                     order_seed=83)
+    if args.phase12:
+        meta.update(fastq_modes=MODES12,queue_overrides={'deep':96})
+        if builds['control']['sha256']!=builds['deep']['sha256'] or builds['fd']['sha256']!=builds['batch']['sha256']:
+            raise ValueError('Phase 12 expects two matched binary pairs')
     if args.phase10:
         meta['fastq_modes'] = dict.fromkeys(stages,'finish')
         meta['pgo'] = {s: s.startswith('pgo') for s in stages}
@@ -147,7 +181,7 @@ def main():
     schedule = []
     rotations = []
     for rep in range(args.repeats+1):
-        if (args.phase9 or args.phase10) and rep:
+        if (args.phase9 or args.phase10 or args.phase12) and rep:
             # Each configuration occupies each position once. Each ordered
             # pair of neighbors appears once within four complete rounds.
             if not rotations:
@@ -215,11 +249,16 @@ def main():
             if methods:
                 manifest = json.loads((folder/'simulation_manifest.json').read_text())
                 check_phase6(manifest, name)
-                if args.phase10 and (manifest['executable_sha256'] != builds[name]['sha256']
+                if (args.phase10 or args.phase12) and (manifest['executable_sha256'] != builds[name]['sha256']
                                      or manifest['status'] != 'complete'):
                     raise ValueError(f'Wrong binary or incomplete run for {name}')
-                if args.phase9 or args.phase10:
+                if args.phase9 or args.phase10 or args.phase12:
                     check_output_mode(manifest, name, True, args.cpus)
+                if args.phase12:
+                    settings=manifest['parameter_assignments']
+                    for key in ('max_inflight_blocks','output_queue_capacity'):
+                        if int(settings[key]) != (96 if name=='deep' else 0):
+                            raise ValueError(f'{key} not applied for {name}')
                 if not args.phase6:
                     check_identity(manifest, identities, meta['reference_sha256'])
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):

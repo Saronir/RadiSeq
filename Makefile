@@ -74,3 +74,11 @@ test-fastq-buffer: $(OBJDIR)/fastq_buffer_test
 $(OBJDIR)/fastq_buffer_test: tests/fastq_buffer_test.cpp include/fastq_buffer.h
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
+
+.PHONY: test-fastq-writev
+test: test-fastq-writev
+test-fastq-writev: $(OBJDIR)/fastq_writev_test
+	./$(OBJDIR)/fastq_writev_test
+$(OBJDIR)/fastq_writev_test: tests/fastq_writev_test.cpp include/fastq_writev.h
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@

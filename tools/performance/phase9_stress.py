@@ -11,7 +11,7 @@ import signal
 import subprocess
 import tempfile
 
-from stages import ROOT, PHASE9, PHASE10, check_identity, check_output_mode, check_phase6, phase6_env
+from stages import ROOT, PHASE9, PHASE10, PHASE12, check_identity, check_output_mode, check_phase6, phase6_env
 
 
 def file_limit():
@@ -45,7 +45,9 @@ def read_pairs(out):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bins', type=Path, required=True)
-    p.add_argument('--phase10', action='store_true')
+    group = p.add_mutually_exclusive_group()
+    group.add_argument('--phase10', action='store_true')
+    group.add_argument('--phase12', action='store_true')
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -59,9 +61,12 @@ def main():
                 ('one',5,1,True,False), ('gzip',8,3,True,True),
                 ('fused',4,2,True,False), ('unordered',8,7,False,False),
                 ('unordered_gzip',8,7,False,True), ('write_limit',8,2,True,False),
-                ('close_limit',8,2,True,True)):
+                ('close_limit',8,2,True,True), ('tail',8,24,True,False),
+                ('batch_limit',8,24,True,False)):
+            if not args.phase12 and case in ('tail','batch_limit'):
+                continue
             limited = case.endswith('_limit')
-            for name in (PHASE10 if args.phase10 else PHASE9):
+            for name in (PHASE12 if args.phase12 else PHASE10 if args.phase10 else PHASE9):
                 env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
                 phase6_env(env,name)
                 out = base/f'{case}-{name}'
@@ -100,7 +105,7 @@ def main():
                     raise RuntimeError(run.stdout+run.stderr)
                 manifest = json.loads((out/'simulation_manifest.json').read_text())
                 check_phase6(manifest,name)
-                check_output_mode(manifest,name,True,threads)
+                check_output_mode(manifest,name,True,threads,compressed)
                 check_identity(manifest,identities,digest)
                 pairs = read_pairs(out)
                 if expected is None:

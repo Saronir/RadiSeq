@@ -1022,3 +1022,73 @@ a workflow check only. The 120 Mb Ryzen trace is pending.
 [Local check](results/phase11-quick-timing.csv) ·
 [20× windows](results/phase11-quick-20x-windows.csv) ·
 [80× windows](results/phase11-quick-80x-windows.csv)
+
+### Phase 11 on Ryzen 7 7700X
+
+Run `phase11-20261220-230034-659191`. Both mate hashes matched the
+unmodified build at both depths. [Trace seconds](results/phase11-7700x-timing.csv)
+are rounded console values. The differences were computed before rounding.
+
+| Depth | Base s | Traced s | Mean CPUs base / trace | GB | Early / late GB/s in trace |
+|---|---:|---:|---|---:|---|
+| 20× | 2.862 | 3.006 | 6.10 / 5.74 | 5.62 | 3.42 / 2.62 |
+| 80× | 15.664 | 12.855 | 3.65 / 4.72 | 22.50 | 3.92 / 1.67 |
+
+At 80× the writer spent 10.056 s in write calls during 10.151 s of pipeline
+time. The writer used 4.929 CPU seconds during those calls. The other
+5.127 s include blocking and descheduling. The dispatcher spent 10.101 s
+waiting for reusable slots. Workers spent 5.511 s on average waiting for
+jobs, while the writer waited only 0.066 s for output blocks. These times
+overlap. Closing both streams took a further 2.422 s. Commit took 0.050 s
+and the FASTQ sync measurement rounded to zero.
+
+Output was the limiting stage of this trace. The counters cannot identify
+an SSD cache limit, OS writeback or a particular filesystem effect. The
+traced 80× process finished 2.809 s sooner than the unmodified run. Use
+repeated uninstrumented runs for speed comparisons.
+
+## Phase 12 · Queue depth and ordered FASTQ writes
+
+- Keep the phase 9 finish path as the default. Compare a deeper output
+  queue using the unmodified binary against its automatic sizing.
+- Add opt-in fd and batch modes for plain paired FASTQs at explicit CPU
+  budgets of at least five. Both retain the original temporary descriptor.
+  The first issues writev for one block per mate. The second submits up to
+  12 existing blocks per mate, capped at half the available slots with a
+  minimum of one. The writer releases slots after both mates succeed.
+- Handle short writes, interrupted calls, empty vectors and zero progress.
+  Preserve job seeds, ordering policy, close checks, synchronization and
+  transactional publication. No changes to the scientific model.
+
+### Local Phase 12 comparison
+
+Eight logical CPUs on the AMD EPYC 9V74 test host, 30 Mb at 10×, one
+million PE150 pairs per process. Four timed rounds follow a warmup for
+each mode. This smaller run has only four generation workers, eight
+automatic output slots, and four blocks per batch. On the 16-CPU Ryzen
+run the automatic settings give 24 slots and up to 12 blocks per batch.
+
+| Mode | Median Mbp/s | Range | vs control | RSS MiB | Median paired ms saved | Wins |
+|---|---:|---|---:|---:|---:|---:|
+| control | 269.41 | 238.31–344.35 | — | 109.5 | — | — |
+| deep | 242.64 | 170.87–311.57 | −9.94% | 393.3 | −114.68 | 1/4 |
+| fd | 300.29 | 189.30–335.97 | +11.46% | 112.4 | +46.91 | 2/4 |
+| batch | 312.82 | 278.44–340.01 | +16.11% | 112.4 | +166.13 | 3/4 |
+
+Grouping improved the median rate by 4.17% compared with fd and saved
+110.52 ms in median same-seed differences (three wins). Wide ranges and
+the smaller workload limit extrapolation. The 7700X sustained trial is
+pending. Keep finish as the default.
+
+- Rechecked counts, sampling, actual executable hashes, resolved parameters,
+  reference identity, both FASTQ hashes and balanced order across all
+  20 processes. The seed-matched quality and paired alignment summaries agree.
+- Replay passed across Single and Bulk, paired and single-end, at one, four
+  and eight CPUs. Small queues, group tails, unordered pairs, gzip, write
+  limits and close failure rollback passed. The vector helper passed
+  synthetic short writes, empty vectors, EINTR and error cases under ASan
+  and UBSan with leak detection disabled.
+- Both new paths passed the simulation mode, mutation replay and release
+  safety integration suites.
+
+[Local trials](results/phase12-trials.csv) · [Local summary](results/phase12-summary.csv)

@@ -1,0 +1,15 @@
+metric,20x,80x,high_minus_four_low
+wall_s,3.006,12.855,0.830
+pipeline,1.676,10.151,3.445
+close,1.087,2.422,-1.927
+commit,0.014,0.050,-0.007
+other_wall,0.228,0.232,-0.681
+write,1.592,10.056,3.690
+write_cpu,1.313,4.929,-0.325
+write_off_cpu,0.278,5.127,4.014
+writer_pop,0.062,0.066,-0.180
+worker_generate,1.295,4.605,-0.577
+worker_pop,0.357,5.511,4.082
+worker_push,0.000,0.000,-0.000
+credit_wait,1.643,10.101,3.530
+fastq_sync,0.000,0.000,-0.000

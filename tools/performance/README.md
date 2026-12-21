@@ -815,3 +815,52 @@ The first includes pipeline startup. Dirty and writeback counters from
 /proc/vmstat are host-wide snapshots at window boundaries. Other jobs can
 affect them. A blank field means unavailable. Neither logical FASTQ bytes
 per second nor host cache counters measure physical device throughput.
+
+## Phase 12 · Sustained output comparison
+
+From the development checkout, run the following on the 7700X.
+
+```bash
+bash tools/performance/phase12.sh
+```
+
+This uses the installed RadiSeq-Bench v1.1 in ~/Downloads/RadiSeq-Bench
+and the same filesystem as the earlier runs. Set SUITE if it is elsewhere.
+The runner only invokes RadiSeq. It builds clean native GCC LTO snapshots,
+checks short writes and cancellation paths, verifies paired replay, then
+runs one warmup per configuration and four balanced timed rounds. Keep
+30 GB free. At 120 Mb and 80×, 20 processes write around 450 GB in total.
+The runner audits then deletes each trial's FASTQs. Output goes in a new
+timestamped integration-results directory. No privileged operations or
+changes to kernel settings are needed.
+
+| Stage | Revision | Queue and slot limits on 16 CPUs | Paired plain output |
+|---|---|---|---|
+| control | 7ec6201 | 24 each | Standard streams with parallel close |
+| deep | 7ec6201 | 96 each | Same writer and executable as control |
+| fd | 3036be6 | 24 each | One block per writev per mate |
+| batch | 3036be6 | 24 each | Up to 12 blocks per writev per mate |
+
+All stages use the same 4096-fragment jobs, indexed quality, AVX2 reverse
+complement, AVX-512 base calls, 96 MiB segment budget and durability
+protocol. The segment budget excludes output buffers. The deep setting
+can use substantially more memory. Its output queue and slot limit are set
+in the generated trial parameters before timing. Generation and work queue
+settings stay unchanged. The runner checks both hashes against the control
+within each seed, verifies the reference, executable and selected modes,
+and rejects mismatched counts.
+
+Compare deep to control for buffering, fd to control for the descriptor
+path, and batch to fd for grouping. Compare same-seed times alongside
+medians and RSS. Each complete set of four timed rounds balances the order.
+The system page cache and storage state can vary even with balanced order.
+No winner is automatically selected.
+
+For a small workflow check use `PROFILE=smoke REPEATS=1 bash tools/performance/phase12.sh`.
+For shorter comparisons use PROFILE=quick (30 Mb, 10×) or PROFILE=standard
+(120 Mb, 20×). Only the sustained profile reproduces the earlier 80× test.
+CPUS defaults to 16, JOBS to 5 and REPEATS to 4. A lower CPU budget can
+reduce the number of blocks per batch. Set RADISEQ_FASTQ_MODE to fd or
+batch only to try those paths separately. Both use buffered filesystem I/O.
+Single-end and one-CPU runs use buffer mode. With these experimental
+selections, paired compressed or fused runs use finish.
