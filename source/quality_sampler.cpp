@@ -18,19 +18,50 @@ Method selected_method() {
     const char* value = std::getenv("RADISEQ_QUALITY_SAMPLER");
     const std::string_view name = value ? value : "auto";
     if (name == "auto") return have_avx2() ? Method::avx2 : Method::binary;
+    if (name == "indexed") return Method::indexed;
     if (name == "binary") return Method::binary;
     if (name == "alias") return Method::alias;
     if (name == "avx2" && have_avx2()) return Method::avx2;
     if (name == "avx2") throw std::runtime_error("AVX2 quality sampling unavailable on this CPU or build");
-    throw std::runtime_error("RADISEQ_QUALITY_SAMPLER must be auto, binary, avx2 or alias");
+    throw std::runtime_error("RADISEQ_QUALITY_SAMPLER must be auto, binary, avx2, indexed or alias");
 }
 
 const char* method_name(Method m) {
     switch (m) {
         case Method::avx2: return "avx2";
+        case Method::indexed: return "indexed";
         case Method::alias: return "alias";
         default: return "binary";
     }
+}
+
+IndexedRow::IndexedRow(const QualityCdf& row) {
+    if (row.empty() || row.back().first!=outcomes+1)
+        throw std::runtime_error("Incomplete indexed quality CDF");
+    unsigned previous=1;
+    for (const auto& [key,score] : row) {
+        if (key<previous || score>=80) throw std::runtime_error("Invalid quality CDF");
+        previous=key;
+    }
+    auto it=row.begin();
+    unsigned lo=2;
+    for (auto& e:entries) {
+        const unsigned hi=std::min(lo+width-1,outcomes+1);
+        while (it->first<lo) ++it;
+        e.last=static_cast<unsigned short>(std::min(it->first,hi)-lo);
+        e.first=static_cast<unsigned char>(it->second);
+        e.second=e.first;
+        if (it->first<hi) {
+            const auto next=it+1;
+            e.second=next->first>=hi ? static_cast<unsigned char>(next->second) : search;
+        }
+        lo+=width;
+    }
+}
+
+unsigned short IndexedRow::lookup(const QualityCdf& row,unsigned draw) const {
+    return std::lower_bound(row.begin(),row.end(),draw,
+        [](const auto& entry,unsigned key){return entry.first<key;})->second;
 }
 
 AliasRow::AliasRow(const QualityCdf& row) {
@@ -85,6 +116,7 @@ Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
         if (row.empty() || row.back().first != outcomes + 1)
             throw std::runtime_error("Incomplete quality CDF");
         if (method == Method::alias) aliases.emplace_back(row);
+        if (method == Method::indexed) index.emplace_back(row);
 #ifdef RADISEQ_AVX2_TARGET
         if (method == Method::avx2) {
             offsets.push_back(blocks.size());
@@ -94,7 +126,7 @@ Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
         }
 #endif
     }
-    if (method == Method::binary) cdf = std::move(profile);
+    if (method == Method::binary || method == Method::indexed) cdf = std::move(profile);
 }
 
 #ifdef RADISEQ_AVX2_TARGET
@@ -124,6 +156,18 @@ void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
 #ifdef RADISEQ_AVX2_TARGET
     if (method_ == Method::avx2) return fill_avx2(quality, length, thread);
 #endif
+    if (method_ == Method::indexed) {
+        quality.resize(length);
+        auto fill_indexed=[&](auto& gen) {
+            std::uniform_int_distribution<int> distribution(2,outcomes+1);
+            for (int i=0; i<length; ++i)
+                quality[i]=index[i].sample(cdf[i],distribution(gen));
+        };
+        auto& engine=rng::local_mt[thread];
+        if (auto* gen=engine.batch()) fill_indexed(*gen);
+        else fill_indexed(engine);
+        return;
+    }
     if (method_ == Method::alias) {
         for (int i = 0; i < length; ++i) {
             const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));

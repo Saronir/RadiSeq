@@ -14,10 +14,31 @@
 namespace radiseq::quality {
 // The legacy uniform distribution is inclusive on [2,10000001].
 inline constexpr unsigned outcomes = 10000000;
-enum class Method { binary, avx2, alias };
+enum class Method { binary, avx2, alias, indexed };
 Method selected_method();
 const char* method_name(Method);
 bool have_avx2();
+
+// Index the same inclusive CDF by the high bits of the zero-based draw.
+// Each 4-byte entry handles up to two intervals. Denser buckets fall back
+// to the full CDF, preserving even one-ticket outcomes.
+struct IndexedRow {
+    static constexpr unsigned width=1u<<16;
+    static constexpr unsigned char search=255;
+    struct Entry {
+        unsigned short last;
+        unsigned char first, second;
+    };
+    std::array<Entry,(outcomes+width-1)/width> entries;
+    explicit IndexedRow(const QualityCdf&);
+    unsigned short lookup(const QualityCdf&,unsigned draw) const;
+    unsigned short sample(const QualityCdf& row,unsigned draw) const {
+        const unsigned x=draw-2;
+        const auto& e=entries[x/width];
+        const auto score=(x%width <= e.last) ? e.first : e.second;
+        return score==search ? lookup(row,draw) : score;
+    }
+};
 
 struct AliasRow {
     struct Column {
@@ -59,6 +80,7 @@ class Sampler {
     Method method_ = Method::binary;
     QualityProfile cdf;
     std::vector<AliasRow> aliases;
+    std::vector<IndexedRow> index;
 #ifdef RADISEQ_AVX2_TARGET
     std::vector<ThresholdBlock> blocks;
     std::vector<std::size_t> offsets;

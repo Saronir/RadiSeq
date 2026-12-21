@@ -343,3 +343,9 @@ words/s. The scalar, bulk, AVX2 and AVX-512 error loops reached 210.49,
 - Select the bulk engine once per AVX2 quality vector. Size the output once
   and sample directly into it. Keep the same standard-library distribution,
   inclusive ticket range, rejection draws and threshold comparison.
+
+### 6c · Indexed quality CDF
+
+- Add an indexed sampler with 153 four-byte entries per cycle. High ticket
+  bits select an entry and the low 16 bits resolve a boundary. Use the
+  original CDF for crowded intervals. This preserves the draw-to-score map.
