@@ -1,4 +1,5 @@
 #include "fastq_buffer.h"
+#include "fastq_gzip.h"
 #include "fastq_writev.h"
 #include <array>
 #include "base_call.h"
@@ -27,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <sys/mman.h>
@@ -40,16 +42,29 @@
 #include <cstdio>
 #include <cstdlib>
 
+namespace {
+int read_workers(NGSParameters& p) {
+    const auto budget=p.get_pipeline_config().total_thread_budget;
+    return budget ? std::max(1,budget-(budget<5 ? 1 : 4)) : p.get_number_of_threads();
+}
+}
+
 const char* radiseq::fastq_mode(NGSParameters& p) {
     const auto* value=std::getenv("RADISEQ_FASTQ_MODE");
     const auto budget=p.get_pipeline_config().total_thread_budget;
+    if(value && std::string_view(value)=="parallel-gzip") {
+        if(!p.get_induce_config().compress_output)
+            throw std::invalid_argument("parallel-gzip requires compress_output = True");
+        // Avoid the extra member boundaries when only one worker is available.
+        return read_workers(p) > 1 ? "parallel-gzip" : "buffer";
+    }
     // The 7700X sweep favored serial writes followed by parallel closing.
     // Fused, gzip and legacy worker configurations retain serial scheduling.
     const bool parallel_plain=budget>=5 && !p.get_induce_config().compress_output;
     const std::string_view mode=value ? value : (parallel_plain ? "finish" : "buffer");
     const bool vectors=mode=="fd" || mode=="batch";
     if(mode!="buffer" && mode!="finish" && mode!="split" && !vectors)
-        throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish, split, fd or batch");
+        throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish, split, fd, batch or parallel-gzip");
     if(!p.get_paired_end_sequencing() || budget==1 || mode=="buffer") return "buffer";
     if(vectors) return parallel_plain ? (mode=="fd" ? "fd" : "batch") : "finish";
     // In fused mode the coordinator already owns dispatch and output.
@@ -79,6 +94,7 @@ class FastqWriter {
     gzFile file=nullptr;
     std::ofstream plain;
     int raw=-1;
+    int empty_gzip_level=-1;
     std::string path,part;
 public:
     explicit FastqWriter(const std::string& filename,int level,bool compress,std::string_view mode)
@@ -88,6 +104,11 @@ public:
         int fd=mkstemp(name.data());
         if(fd<0)throw std::runtime_error("Cannot create partial FASTQ: "+path);
         part=name.data();
+        if(mode=="parallel-gzip"){
+            raw=fd;
+            empty_gzip_level=level;
+            return;
+        }
         if(compress){
             file=gzdopen(fd,("wb"+std::to_string(level)).c_str());
             if(!file){::close(fd);std::remove(part.c_str());throw std::runtime_error("Cannot open FASTQ: "+path);}
@@ -102,6 +123,12 @@ public:
     FastqWriter(const FastqWriter&)=delete;
     void write(std::string_view record){
         radiseq::check_interrupted();
+        if(raw>=0){
+            iovec member{const_cast<char*>(record.data()),record.size()};
+            write_vectors(&member,1);
+            empty_gzip_level=-1;
+            return;
+        }
         if(plain.is_open()){plain.write(record.data(),static_cast<std::streamsize>(record.size()));if(!plain)throw std::runtime_error("FASTQ write failed");return;}
         std::size_t offset=0;while(offset<record.size()){
             const auto n=static_cast<unsigned>(std::min<std::size_t>(record.size()-offset,1U<<30));
@@ -114,6 +141,11 @@ public:
             []{radiseq::check_interrupted();});
     }
     void seal(){
+        if(empty_gzip_level>=0) {
+            radiseq::FastqBuffer empty;
+            radiseq::GzipMembers(empty_gzip_level).encode(empty);
+            write(empty.view());
+        }
         if(raw>=0) {
             const int fd=raw;
             raw=-1; // Never retry a failed close on a possibly recycled descriptor.
@@ -180,8 +212,7 @@ class SequencingEngine {
 public:
     explicit SequencingEngine(NGSParameters& parameters,const radiseq::GenomeRegistry* registry,radiseq::ThreadPool* shared_pool)
         : p(parameters), paired(p.get_paired_end_sequencing()),
-          threads(p.get_pipeline_config().total_thread_budget ?
-              std::max(1,p.get_pipeline_config().total_thread_budget-(p.get_pipeline_config().total_thread_budget<5?1:4)) : p.get_number_of_threads()),
+          threads(read_workers(p)),
           inline_mode(p.get_pipeline_config().total_thread_budget==1),
           fused_mode(p.get_pipeline_config().total_thread_budget>1 && p.get_pipeline_config().total_thread_budget<5),
           output_mode(radiseq::fastq_mode(p)), genomes(registry), config(p.get_pipeline_config()), pool(shared_pool) {
@@ -380,12 +411,21 @@ public:
         auto launch_workers=[&] {
             for (int worker=0;worker<threads;++worker) launch([&,worker]{
                 ReadJob job;
+                std::optional<radiseq::GzipMembers> encoder;
+                if(output_mode=="parallel-gzip") encoder.emplace(config.gzip_compression_level);
                 std::vector<short> quality; quality.reserve(p.get_read_length());
                 while (!failed.load() && work.pop(job)) {
                     auto block=generate_block(job,worker,quality);
                     // No output block needs the genome. Drop the reference before
                     // blocking on the writer or waiting for the next job.
                     job.context.reset();
+                    if (encoder) {
+                        if (failed.load()) break;
+                        auto& data=buffers[block.slot];
+                        radiseq::check_interrupted();
+                        encoder->encode(data.r1);
+                        if (paired) encoder->encode(data.r2);
+                    }
                     if (!output.push(std::move(block))) break;
                 }
                 if (workers_left.fetch_sub(1)==1) output.close();

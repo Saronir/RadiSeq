@@ -1019,3 +1019,63 @@ The original results stay in place. The default without this option still
 runs the comparison on the original filesystem. Allow about 92 GB of total
 FASTQ writes for the default two rounds. A different host filesystem can
 change performance along with the drive.
+
+## Phase 15 · Plain FASTQ and two gzip writers
+
+Run from the repository root with your existing RadiSeq-Bench v1.1 installation.
+
+```bash
+bash tools/performance/phase15.sh
+```
+
+The default quick screen builds native LTO and runs one matched round of
+plain, serial gzip and parallel gzip. Only RadiSeq runs. It uses up to 16
+logical CPUs, a 30 Mb synthetic reference at 10×, one million PE150 pairs,
+the existing HiSeq2500 v150 model and gzip level 3. Allow 2 GB free.
+For a repeated comparison with rotated order, run
+
+```bash
+bash tools/performance/phase15.sh --warmup --rounds 3
+```
+
+Use `--level 1` to try faster compression on both gzip modes, or
+`--profile smoke` for a small correctness check. The 20× standard and
+80× sustained profiles are much slower with serial gzip. Allow 10 GB and
+30 GB free respectively. The benchmark uses the same CPU affinity, AVX-512
+base calls, AVX2 reverse complements, indexed quality sampling, 96 MiB
+segment budget and 4,096 fragments per job across modes. Set `SUITE` for
+an alternate installation or `JOBS` for build parallelism. The benchmark
+requires at least six logical CPUs and the earlier 7700X SIMD features.
+The compressor itself has no SIMD requirement.
+
+Each timed process includes startup, writing, closing and commit. Decoding
+and validation follow process exit. The runner audits plain FASTQ structure,
+mate pairing and sampled alignment. It reads both compressed mates to EOF
+and requires matching decoded byte counts and SHA-256 hashes for each seed.
+It removes the FASTQs after checking, leaving commands, manifests, audits,
+logs, trials.csv and summary.csv under integration-results/phase15-*.
+Throughput uses simulated bases per wall second. The size percentage uses
+the original FASTQ byte count. A single round is for screening.
+
+### Use parallel gzip outside the benchmark
+
+Keep `compress_output = True` in the parameter file, set
+`gzip_compression_level` to a value from 0 through 9, and run
+
+```bash
+RADISEQ_FASTQ_MODE=parallel-gzip ./objects-native/lto/RadiSeq parameters.txt
+```
+
+The existing read workers compress complete jobs with private zlib state.
+At a total thread budget of 16 there are 12 such workers. Each keeps a
+reusable scratch buffer in addition to the bounded output slots. The
+segment memory budget applies to genome segments only. The chosen writer
+is recorded in the manifest's `fastq_mode` field. A single read worker
+falls back to the original stream. Requesting parallel gzip while disabling
+compression is an error. The separate INDUCE-seq output path is unchanged.
+
+The resulting .fastq.gz files contain multiple gzip members. GNU gzip and
+Python gzip read the full output. A decoder that stops after its first
+member will return incomplete data. For such consumers leave
+`RADISEQ_FASTQ_MODE` unset to keep the original single stream. Compare
+decoded bytes across writers because compressed bytes and file sizes differ.

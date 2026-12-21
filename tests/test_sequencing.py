@@ -3,8 +3,11 @@ import gzip
 import os
 from pathlib import Path
 import re
+import resource
+import signal
 import subprocess
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -141,6 +144,50 @@ with tempfile.TemporaryDirectory() as directory:
                'RADISEQ_TEST_preserve_block_order':'false'})
     assert sorted(a)==sorted(c)
     print('PASS fused unordered wave preserves read multiset and mates')
+    # Exercise real gzip member boundaries, including empty output. The same
+    # block partition must decode identically regardless of scheduling.
+    for mode,paired,budget,level,credits in (
+            ('single',False,4,0,1), ('single',True,8,9,8),
+            ('bulk',False,8,1,4), ('bulk',True,8,3,1), ('bulk',True,2,3,1)):
+        label=f'{mode}-{paired}-{budget}'
+        env={**knobs, 'RADISEQ_TEST_total_thread_budget':str(budget),
+             'RADISEQ_TEST_gzip_compression_level':str(level),
+             'RADISEQ_TEST_max_inflight_blocks':str(credits)}
+        serial=tmp/f'serial-{label}'
+        parallel=tmp/f'parallel-{label}'
+        run(serial,mode,paired,env={**env,'RADISEQ_FASTQ_MODE':'buffer'})
+        run(parallel,mode,paired,env={**env,'RADISEQ_FASTQ_MODE':'parallel-gzip'})
+        for path in serial.glob('*.fastq.gz'):
+            data=(parallel/path.name).read_bytes()
+            assert gzip.decompress(data)==gzip.decompress(path.read_bytes())
+            decoder=zlib.decompressobj(31)
+            decoder.decompress(data)
+            assert decoder.eof and bool(decoder.unused_data)==(budget!=2)
+    env={'RADISEQ_FASTQ_MODE':'parallel-gzip','RADISEQ_TEST_COVERAGE':'0.0001'}
+    run(tmp/'empty-parallel','bulk',True,env=env,expected=0)
+    for path in (tmp/'empty-parallel').glob('*.fastq.gz'):
+        assert zlib.decompress(path.read_bytes(),31)==b''
+    unordered=run(tmp/'unordered-parallel','single',True,env={**knobs,
+        'RADISEQ_FASTQ_MODE':'parallel-gzip','RADISEQ_TEST_max_inflight_blocks':'8',
+        'RADISEQ_TEST_preserve_block_order':'false'})
+    assert sorted(unordered)==sorted(a)
+    print('PASS parallel gzip member boundaries, fallback, order, empty streams and exact replay')
+
+    # Make an incompressible-size level-zero member exceed the filesystem
+    # limit. A failed write must wake blocked queues and discard both mates.
+    def limit_gzip():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE,(32768,32768))
+    path=tmp/'gzip-write-limit'
+    args=[str(ROOT/'objects/sequencing_smoke'),str(path),'bulk','true','4','0','uniform','0',
+          str(ROOT/'radiSeqData/test')]
+    env={**os.environ, **knobs, 'RADISEQ_FASTQ_MODE':'parallel-gzip',
+         'RADISEQ_TEST_total_thread_budget':'8'}
+    res=subprocess.run(args,env=env,capture_output=True,text=True,timeout=15,preexec_fn=limit_gzip)
+    assert res.returncode>0 and 'FASTQ write failed' in res.stderr, res.stderr
+    assert not list(path.glob('*.fastq*'))
+    print('PASS parallel gzip write failure wakes workers and removes partial files')
+
     # Two large contexts cannot coexist under a 1 MiB budget. Exercise
     # all four modes, MDA/GC auxiliary bytes, one credit, and multiple workers.
     for mode in ('single','bulk'):

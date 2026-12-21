@@ -1241,3 +1241,50 @@ Added an optional alternate filesystem for the Phase 14 workload. The
 local two-tool smoke replay to a separate tmpfs passed both audits and
 the saved RadiSeq hashes. This checked the runner only. The desktop
 990 EVO has yet to be measured. No simulator changes.
+
+### Ryzen 7 7700X · 20× RAM-backed comparison
+
+[Reported head-to-head trials](results/phase14-7700x-tmpfs.csv) on 16 logical
+CPUs used a 120 Mb synthetic reference, eight million PE150 pairs and plain
+FASTQ in /dev/shm. RadiSeq reached 1,082.97 Mbp/s (1,054.69–1,099.44)
+and NGSNGS reached 678.36 Mbp/s (652.01–704.56). RadiSeq led in all six
+timed rounds. Exclude the warmup. These are process-exit timings for
+different read models. They do not measure sustained SSD throughput.
+
+## Phase 15 · Parallel gzip for FASTQ
+
+Opt in with `RADISEQ_FASTQ_MODE=parallel-gzip` and `compress_output = True`.
+Each existing read worker compresses its two mates independently after
+releasing its segment reference. The writer consumes concatenated gzip
+members using the existing slot credits, order policy and transactional
+file publication. No additional threads, external compressor or RNG changes.
+The one-worker fallback and default compressed mode use the original gzip
+stream. The separate INDUCE-seq writer is unchanged.
+
+### Local comparison
+
+AMD EPYC 9V74 VM, eight logical CPUs, four read workers, native GCC LTO,
+96 MiB segment budget, 4,096 fragments per job, level 3 for both gzip modes.
+The quick profile generates one million synthetic PE150 pairs (30 Mb, 10×)
+per process. One warmup per mode precedes three timed rounds with rotated
+order. Measurements include close and commit, with checks outside the timer.
+See the [trials](results/phase15-quick-trials.csv) and [medians](results/phase15-quick-summary.csv).
+
+| Mode | Mbp/s | Wall s | CPU s | Peak RSS MiB | Output MB | Relative to serial gzip |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain, finish | 162.52 | 1.846 | 3.83 | 110.6 | 700.17 | 8.80× |
+| Serial gzip | 18.47 | 16.245 | 18.57 | 114.9 | 224.05 | 1.00× |
+| Parallel gzip | 60.84 | 4.931 | 19.44 | 122.0 | 224.20 | 3.29× |
+
+Parallel gzip beat serial gzip in all three rounds. It saved about 68% of
+the plain bytes and produced about 0.07% more bytes than serial gzip.
+Plain output was fastest here. Keep compression opt-in. Results on the
+7700X and sustained 80× workload remain unmeasured.
+
+All 12 quick processes matched both saved Phase 12 mate digests after
+decoding. Plain mates passed the suite's FASTQ and orientation checks.
+Level 0, 3 and 9 smoke comparisons passed. GNU gzip tested and decoded
+both mates against the previous control. Regression tests cover single
+and paired reads, multiple cells, fused queues, low budgets, one credit,
+empty output, unordered delivery and failed writes. Audit tests reject
+truncated gzip data, bad trailers and inconsistent matched trials.

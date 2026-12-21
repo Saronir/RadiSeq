@@ -257,4 +257,10 @@ For release testing, add `--profile standard --bio full --regression` after inst
 
 ## Performance experiments
 
+WGS can use parallel gzip with `compress_output = True` and the environment
+variable `RADISEQ_FASTQ_MODE=parallel-gzip`. This produces concatenated gzip
+members. Check that your reader consumes all members before using it.
+See [Phase 15](tools/performance/README.md#phase-15--plain-fastq-and-two-gzip-writers)
+for validation, benchmarks and the original single-stream fallback.
+
 See [the build and benchmarking guide](tools/performance/README.md) for native builds, CPU profiling, per-change validation and the five-tool comparison.

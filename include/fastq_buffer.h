@@ -21,6 +21,13 @@ public:
     }
     std::string_view view() const { return {storage.data(),used}; }
 
+    // Transfer the entire allocation so the worker can reuse the old one.
+    void replace_storage(std::string& replacement, std::size_t count) {
+        if (count > replacement.size()) throw std::length_error("Invalid FASTQ buffer length");
+        storage.swap(replacement);
+        used = count;
+    }
+
     void append(std::string_view id, int mate, bool paired, std::string_view sequence,
                 const std::vector<short>& quality) {
         // @, header newline, sequence newline, +, newline, final newline.
