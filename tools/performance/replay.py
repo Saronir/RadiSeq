@@ -9,7 +9,7 @@ from pathlib import Path
 import random
 import subprocess
 import tempfile
-from stages import ROOT, STAGES, PHASE6, phase6_env, check_phase6
+from stages import ROOT, STAGES, PHASE6, PHASE7, check_identity, phase6_env, check_phase6
 
 
 def check(path, length):
@@ -31,6 +31,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
     comparison = p.add_mutually_exclusive_group()
+    comparison.add_argument('--phase7', action='store_true')
     comparison.add_argument('--phase6', action='store_true')
     comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
     comparison.add_argument('--reverse', type=Path, metavar='PHASE3_BINARY')
@@ -39,8 +40,9 @@ def main():
     stages = ('phase2','binary','avx2','alias','auto') if args.samplers else STAGES
     if args.reverse:
         stages = ('phase3','scalar','avx2','avx512','auto')
-    if args.phase6:
-        stages = tuple(PHASE6)
+    if args.phase6 or args.phase7:
+        stages = tuple(PHASE7 if args.phase7 else PHASE6)
+        identities = {}
     if args.errors:
         stages = ('phase4','scalar','bulk','avx2','avx512','auto')
     env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
@@ -73,7 +75,7 @@ def main():
                         env['RADISEQ_QUALITY_SAMPLER'] = 'avx2'
                         env['RADISEQ_REVERSE_COMPLEMENT'] = 'avx2'
                         env['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
-                    if args.phase6:
+                    if args.phase6 or args.phase7:
                         phase6_env(env, name)
                     folder = base/f'{mode}-{length}-{paired}-{threads}-{name}'
                     cfg = base/'settings.txt'
@@ -115,8 +117,10 @@ def main():
                         if (manifest['quality_sampler']!='avx2' or manifest['reverse_complement']!='avx2'
                                 or manifest.get('base_call_method','phase4')!=('avx2' if name=='auto' else name)):
                             raise ValueError(f'Unexpected method for {folder}')
-                    if args.phase6:
+                    if args.phase6 or args.phase7:
                         check_phase6(manifest, name)
+                        if args.phase7:
+                            check_identity(manifest, identities, hashlib.sha256(ref.read_bytes()).hexdigest())
                     # Alias preserves the distribution but permutes the draw-to-Q mapping.
                     group = 'alias' if name=='alias' else 'exact'
                     if expected.setdefault(group,results) != results:

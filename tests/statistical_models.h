@@ -88,9 +88,43 @@ inline double compare_samples(const std::string& label, const radiseq::SegmentCo
              <<" max_bin_z="<<max_z<<" total_variation="<<total_variation<<" relative_bin_rms="<<cv<<'\n';
     return cv;
 }
+inline void check_template_layout(const std::filesystem::path& temp) {
+    const auto path=(temp/"layout.fa").string();
+    { std::ofstream f(path); f<<">a desc\r\naC\tGTn\r\n>b\ntgg\n>c\nA a\vC"; }
+    const std::string a="ACGTN", ar="NACGT", b="TGG", br="CCA";
+    auto pair=[](const std::string& prefix,const std::string& suffix,
+                 const std::string& forward,const std::string& reverse){
+        return ">chr"+prefix+"a"+suffix+"\n"+forward+"\n>chr"+prefix+"b"+suffix+"\n"+reverse+"\n";
+    };
+    const auto a1=pair("1","_copy1",a,ar), a2=pair("1","_copy2",a,ar);
+    const auto b1=pair("2","_copy1",b,br), b2=pair("2","_copy2",b,br);
+    const auto tail=pair("XY_1","","AAC","GTT");
+    for(int mode=0;mode<3;++mode){
+        const auto expected=(mode==0 ? pair("1","",a,ar)+pair("2","",b,br) :
+                             mode==1 ? a1+a2+b1+b2 : a1+b1+a2+b2)+tail;
+        std::vector<char> buf(expected.size()+2,'#');
+        std::vector<double> weights;
+        double peak=0;
+        auto build=[&](std::size_t capacity){
+            return buildUndamagedGenomeTemplate_MM(buf.data()+1,capacity,mode ? 5 : 3,mode,
+                                                   &path,weights,&peak,100,1);
+        };
+        require(build(expected.size())==(mode ? 19 : 11),"Logical copy lengths");
+        require(std::equal(expected.begin(),expected.end(),buf.begin()+1),"Exact template bytes");
+        require(buf.front()=='#' && buf.back()=='#',"Template guards");
+        std::fill(buf.begin(),buf.end(),'#');
+        bool rejected=false;
+        try { build(expected.size()-1); }
+        catch(const std::runtime_error&) { rejected=true; }
+        require(rejected && buf.front()=='#' && buf[expected.size()]=='#' && buf.back()=='#',
+                "Short template mapping must fail within bounds");
+    }
+    std::cout<<"PASS exact mapped strands, order, suffixes, capacity and guard bytes\n";
+}
 inline void run_models(const std::filesystem::path& temp) {
     std::mt19937 gen(871);
     std::filesystem::create_directories(temp);
+    check_template_layout(temp);
     // Length-weighted genome peak: 100 GC bases, 300 AT, 100 unknown.
     const auto ref=(temp/"unequal.fa").string();
     { std::ofstream f(ref); f<<">one\n"<<std::string(100,'G')<<"\n>two\n"<<std::string(300,'A')<<std::string(100,'N')<<'\n'; }

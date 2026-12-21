@@ -440,3 +440,55 @@ trial log. A smoke workload below 32 MiB per mate cannot test this change.
 The alternate implementation exists only inside the temporary diagnostic
 build. It does not modify the simulator binary, repository engine code,
 operating system settings or earlier benchmark outputs.
+
+## Phase 7 · Reference processing
+
+Run the phase 6 baseline and three cumulative candidates on the same machine.
+
+```bash
+bash tools/performance/phase7.sh
+```
+
+The runner builds clean snapshots under a temporary directory and removes
+them on exit. It leaves existing executables alone. The default settings
+match the Ryzen 7 7700X comparison with 16 logical CPUs, 96 MiB of segment
+memory, 4,096 fragments per job, indexed quality, AVX2 reverse complement
+and AVX-512 base calls. It needs the phase 6 commit and the phase 7 history.
+The only simulator in this sweep is RadiSeq.
+
+- `phase6` is the production tickets build at `e178839`.
+- `scan` reuses the standalone layout scan and raw digest at `4867166`.
+- `fast` adds block validation at `c5c78c0`.
+- `template` adds direct mapped strands and reuses diploid copies at `cb12cc6`.
+
+Reference cases and replay run first. The default standard profile generates
+120 Mb across 16 contigs at 20×, or eight million 150 bp read pairs per run.
+Four warmups and 20 measured runs write about 134 GB of plain FASTQ in total.
+Only one trial's FASTQs are kept at a time. Use the same filesystem as the
+earlier head-to-head. A quick check on an AVX2 machine can use
+
+```bash
+P7_BASE_CALL=avx2 CPUS=8 PROFILE=quick REPEATS=3 bash tools/performance/phase7.sh
+```
+
+The default output directory is `integration-results/phase7-<timestamp>`.
+An optional first argument supplies a fresh directory. The results include
+
+- `trials.csv` and `summary.csv` for shuffled end-to-end trials, with the
+  same seed for all builds in a round. The runner checks pair counts,
+  FASTQ hashes, raw reference SHA-256, full ordered identity and selected
+  algorithms. Hashing by the harness happens outside the timed interval.
+- `reference.csv` for a **separate** randomized replay of the same reference
+  at 0.05×. Time runs from launching the process through receipt of the
+  flushed validation message, including launch, configuration and storage
+  checks. Each process then finishes and both mates are checked. This timer
+  includes startup overhead and cannot be added to the full trial time.
+- `revisions.txt`, `compiler.txt` and `experiment.json` for reproducibility.
+  Executable paths point into temporary build directories.
+
+The final table excludes pass zero and compares every candidate against
+phase 6. Saved milliseconds are differences of medians. Wins use paired
+wall times. Rerun the summary with `python3 tools/performance/phase7_summary.py DIRECTORY`.
+On standard, 2,400 million emitted bases must finish within 3.000 seconds
+for 800 Mbp/s and 2.400 seconds for 1,000 Mbp/s. Check the end-to-end
+medians on the target host before drawing conclusions about either goal.

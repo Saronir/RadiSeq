@@ -13,19 +13,27 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 PHASE6 = dict(phase5='avx2', load='avx2', direct='avx2', buckets='indexed', tickets='indexed')
+PHASE7 = dict.fromkeys(('phase6','scan','fast','template'), 'indexed')
+SAMPLERS = {**PHASE6, **PHASE7}
 ERROR_METHOD = os.environ.get('P6_BASE_CALL','avx2')
 
 
 def phase6_env(env, name):
-    env.update(RADISEQ_QUALITY_SAMPLER=PHASE6[name], RADISEQ_REVERSE_COMPLEMENT='avx2',
+    env.update(RADISEQ_QUALITY_SAMPLER=SAMPLERS[name], RADISEQ_REVERSE_COMPLEMENT='avx2',
                RADISEQ_BASE_CALL=ERROR_METHOD)
 
 
 def check_phase6(manifest, name):
-    if (manifest.get('quality_sampler') != PHASE6[name] or
+    if (manifest.get('quality_sampler') != SAMPLERS[name] or
             manifest.get('reverse_complement') != 'avx2' or
             manifest.get('base_call_method') != ERROR_METHOD):
-        raise ValueError(f'Unexpected phase 6 configuration for {name}')
+        raise ValueError(f'Unexpected configuration for {name}')
+
+
+def check_identity(manifest, identities, digest):
+    identity = manifest['reference_identity']
+    if identity['reference_sha256'] != digest or identities.setdefault(digest, identity) != identity:
+        raise ValueError('Raw reference digest or ordered chromosome identity changed')
 
 
 STAGES = ('base', 'native', 'lto', 'encode', 'buffers', 'ids')
@@ -41,6 +49,7 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--phase7', action='store_true')
     comparison.add_argument('--phase6', action='store_true')
     comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
     comparison.add_argument('--reverse', type=Path, metavar='PHASE3_BINARY',
@@ -51,8 +60,9 @@ def main():
     stages = ('binary','avx2','alias') if args.samplers else STAGES
     if args.reverse:
         stages = ('scalar','avx2','avx512')
-    if args.phase6:
-        stages = tuple(PHASE6)
+    if args.phase6 or args.phase7:
+        stages = tuple(PHASE7 if args.phase7 else PHASE6)
+        identities = {}
     if args.errors:
         stages = ('phase4','bulk','avx2','avx512')
     sys.path.insert(0, str(args.suite.resolve()))
@@ -94,8 +104,8 @@ def main():
     if args.errors:
         meta.update(quality_sampler='avx2', reverse_complement='avx2',
                     phase4_baseline='26eae2938217da80de65be91fc1f472fffd5c6d3')
-    if args.phase6:
-        meta.update(quality_samplers=PHASE6, reverse_complement='avx2', base_call_method=ERROR_METHOD,
+    if args.phase6 or args.phase7:
+        meta.update(quality_samplers=PHASE7 if args.phase7 else PHASE6, reverse_complement='avx2', base_call_method=ERROR_METHOD,
                     order_seed=83)
     order = random.Random(83)
     schedule = []
@@ -126,7 +136,7 @@ def main():
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
             else:
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar'
-            if args.phase6:
+            if args.phase6 or args.phase7:
                 phase6_env(os.environ, name)
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
@@ -150,8 +160,11 @@ def main():
                 if (manifest['quality_sampler'] != 'avx2' or manifest['reverse_complement'] != 'avx2'
                         or manifest.get('base_call_method','phase4') != name):
                     raise RuntimeError(f'{folder}: unexpected method')
-            if args.phase6:
-                check_phase6(json.loads((folder/'simulation_manifest.json').read_text()),name)
+            if args.phase6 or args.phase7:
+                manifest = json.loads((folder/'simulation_manifest.json').read_text())
+                check_phase6(manifest, name)
+                if args.phase7:
+                    check_identity(manifest, identities, meta['reference_sha256'])
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
             writer.writerow(dict(row, stage=name, r1_sha256=r1, r2_sha256=r2))
