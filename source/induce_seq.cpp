@@ -1,3 +1,4 @@
+#include "base_call.h"
 // INDUCE-seq scientific model ported from KildeaLab/RadiSeq
 // a1a7cfcce632ef1973bc143bc118b1be573a246e (upstream revision).
 // DSB ends, blunting, fragmentation, retention, and SSB filtering follow the
@@ -380,7 +381,7 @@ void run_induce_seq(NGSParameters& p,NGSsdd& s,ThreadPool& pool,const std::strin
         const auto count=std::min(slots,n-first);batch.jobs.reserve(count);
         for(std::size_t slot=0;slot<count;++slot)batch.jobs.emplace_back(pool.submit([&,cell=first+slot,slot] {
             // One independent stream per exposure, independent of slot or scheduling.
-            std::seed_seq stream{seed,0x494e4455U,static_cast<unsigned>(cell)};rng::local_mt.at(slot).seed(stream);
+            std::seed_seq stream{seed,0x494e4455U,static_cast<unsigned>(cell)};rng::local_mt.at(slot).seed_read(stream,radiseq::basecall::active().apply != nullptr);
             const auto damage=s.read_exposure(paths,cell,adjust,seed);Cell work(model,static_cast<int>(slot),damage);return work.run(cell+1);
         }));
         for(auto& job:batch.jobs){auto r=job.get();rows.push_back(r);std::cout<<"INDUCE-seq cell "<<rows.size()<<": DSB_clusters="<<r.dsbs<<" captured="<<r.captured<<" reads="<<r.reads<<" short_reads="<<r.short_reads<<" ignored_sites="<<r.ignored<<'\n';}

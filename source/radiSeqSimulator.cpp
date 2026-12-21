@@ -1,3 +1,4 @@
+#include "base_call.h"
 #include "reverse_complement.h"
 #include <iostream>
 #include <string>
@@ -116,6 +117,7 @@ int main(int argc, char* argv[]) try {
     manifest["model_chromosome_lengths"]=*SDDdata.get_chrom_size_bp();
     manifest["reference_length_policy"]=parameters.exact_reference_lengths()?"exact":"tolerance";
     manifest["reference_length_tolerance_percent"]=parameters.get_max_acceptable_seq_length_difference();
+    manifest["base_call_method"]=radiseq::basecall::active().name;
     manifest["reverse_complement"]=radiseq::rc::active().name;
     manifest["build_version"]="3.0-release-safety-candidate";
     const std::string executable=std::filesystem::is_regular_file("/proc/self/exe")?"/proc/self/exe":argv[0];

@@ -237,3 +237,21 @@ AVX-512 was fastest here. That ranking did not hold for full WGS on the VM.
 
 [Trial data](results/phase4-trials.csv) · [Summary](results/phase4-summary.csv) ·
 [Isolated timings](results/phase4-micro.csv) · [Metadata](results/phase4-experiment.json)
+
+## Phase 5 · Bulk MT19937 and SIMD base-call errors
+
+User-reported Ryzen 7 7700X phase 4 throughput was 416.76 Mbp/s scalar,
+501.83 AVX2 (+20.41%) and 497.50 AVX-512 (+19.37%). The isolated 150 bp
+results were 237.83, 18041.86 and 20684.98 Mbp/s respectively. Longer
+sequences with counts reached 237.77, 26288.00 and 49570.29 Mbp/s.
+
+- Generate 624 MT19937 words per block with a separate vectorizable
+  tempering pass. Keep existing seed sequences and read-job boundaries.
+  Standard initial and coordinating draws and mutation RNG are unchanged.
+- Compare scalar distribution calls on the bulk engine, then vectorized
+  lookahead over 8 or 16 bases. Consume only definite misses. At the first
+  ambiguous base or possible substitution, resume exact scalar sampling.
+  Preserve rejection draws, quality updates and short read lengths.
+- Pin the actual phase 4 executable. Fix AVX2 quality and reverse
+  complementation for every phase 5 comparison and retain previous stage
+  experiments with scalar error simulation.

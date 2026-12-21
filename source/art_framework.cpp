@@ -1,3 +1,4 @@
+#include "base_call.h"
 #include "art_framework.h"
 #include "random_generator.h"
 #include "fileio.h"
@@ -12,7 +13,6 @@
 
 std::vector<double> ART::read_pair_orientation_dist, ART::read_artifacts_rate_dist;
 radiseq::quality::Sampler ART::quality_r1, ART::quality_r2;
-double ART::baseCall_error_probability[80];
 int ART::read_length = 0, ART::GC_binSize = 10000;
 namespace {
 // Draw a 0-based weighted category; unlike the legacy helper, zero-mass
@@ -39,7 +39,6 @@ void ART::initiate_read_generation(int length, int bin, double non_fr, double ar
     GC_binSize = bin;
     read_pair_orientation_dist = {1-non_fr, non_fr*2/3, non_fr/3};
     read_artifacts_rate_dist = {artifacts, 1-artifacts};
-    for (int q = 0; q < 80; ++q) baseCall_error_probability[q] = std::pow(10.0, -q/10.0);
 }
 
 void ART::set_read_quality_distribution(const std::string& r1, const std::string& r2) {
@@ -237,14 +236,13 @@ void ART::get_read_quality(std::vector<short>& quality, int mate, int thread) {
 }
 
 void ART::add_baseCall_error(std::vector<short>& quality, int thread) {
+    static const radiseq::basecall::Probabilities probabilities;
+    auto& gen = rng::local_mt[thread];
     auto& seq = read_seq_vec[thread];
-    for (std::size_t i = 0; i < seq.size(); ++i) {
-        if (seq[i] == 'N') { quality[i] = 1; continue; }
-        if (rng::rand_double(0,1,thread) < baseCall_error_probability[quality[i]]) {
-            char base;
-            do { base = "ACGT"[rng::rand_int(0,3,thread)]; } while (base == seq[i]);
-            seq[i] = base;
-        }
+    if (auto* bulk=gen.batch()) {
+        radiseq::basecall::active().apply(seq,quality,probabilities,*bulk);
+    } else {
+        radiseq::basecall::scalar(seq,quality,probabilities,gen);
     }
 }
 

@@ -1,3 +1,4 @@
+#include "base_call.h"
 #include "sequencing.h"
 #include "run_integrity.h"
 #include <fstream>
@@ -146,7 +147,7 @@ class SequencingEngine {
     std::unique_ptr<radiseq::ThreadPool> own_pool;
     radiseq::ThreadPool* pool;
     ART r1, r2;
-    std::mt19937 seed_source;
+    rng::WorkerEngine seed_source;
     int min_fragment = 1;
     std::vector<double> fragment_cdf;
 public:
@@ -242,7 +243,7 @@ public:
             // worker dequeues it; output ordering is deterministic.
             std::seed_seq job_seed{static_cast<unsigned>(seed),static_cast<unsigned>(seed>>32),
                 static_cast<unsigned>(job.block),static_cast<unsigned>(static_cast<std::uint64_t>(job.block)>>32),0x415254U};
-            rng::local_mt[worker].seed(job_seed);
+            rng::local_mt[worker].seed_read(job_seed,radiseq::basecall::active().apply != nullptr);
             FastqBlock block; block.block=job.block;
             const auto estimate=static_cast<std::size_t>(job.count)*(2ULL*p.get_read_length()+96ULL);
             block.r1.reserve(estimate); if (paired) block.r2.reserve(estimate);

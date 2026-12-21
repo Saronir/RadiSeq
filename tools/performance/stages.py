@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
     comparison.add_argument('--reverse', type=Path, metavar='PHASE3_BINARY',
                            help='Compare phase 3 scalar, AVX2 and AVX-512 with fixed AVX2 quality')
     comparison.add_argument('--samplers', type=Path, metavar='PHASE2_BINARY',
@@ -33,6 +34,8 @@ def main():
     stages = ('binary','avx2','alias') if args.samplers else STAGES
     if args.reverse:
         stages = ('scalar','avx2','avx512')
+    if args.errors:
+        stages = ('phase4','bulk','avx2','avx512')
     sys.path.insert(0, str(args.suite.resolve()))
     import bench
     from adapters import inputs, PROFILES
@@ -51,6 +54,8 @@ def main():
             exe = args.samplers if name == 'binary' else ROOT/'objects-native/lto/RadiSeq'
         if args.reverse:
             exe = args.reverse if name == 'scalar' else ROOT/'objects-native/lto/RadiSeq'
+        if args.errors:
+            exe = args.errors if name == 'phase4' else ROOT/'objects-native/lto/RadiSeq'
         spec = dict(exe=str(exe.resolve()),
                     data=str(ROOT/'radiSeqData'), version=name)
         builds[name] = bench.check({'dev': spec}, ['dev'])['dev']
@@ -67,6 +72,9 @@ def main():
     if args.reverse:
         meta['quality_sampler'] = 'avx2'
         meta['phase3_baseline'] = '2b4e72c678d395d3f0c1210fca8af09e9a0ce6ea'
+    if args.errors:
+        meta.update(quality_sampler='avx2', reverse_complement='avx2',
+                    phase4_baseline='26eae2938217da80de65be91fc1f472fffd5c6d3')
     order = random.Random(83)
     schedule = []
     for rep in range(args.repeats+1):
@@ -90,6 +98,12 @@ def main():
             if args.reverse:
                 os.environ['RADISEQ_QUALITY_SAMPLER'] = 'avx2'
                 os.environ['RADISEQ_REVERSE_COMPLEMENT'] = name
+            if args.errors:
+                os.environ['RADISEQ_QUALITY_SAMPLER'] = 'avx2'
+                os.environ['RADISEQ_REVERSE_COMPLEMENT'] = 'avx2'
+                os.environ['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
+            else:
+                os.environ['RADISEQ_BASE_CALL'] = 'scalar'
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
             if row['status'] != 'ok' or row['pairs'] != pairs:
@@ -107,6 +121,11 @@ def main():
                 if (manifest.get('quality_sampler') != 'avx2' or
                         manifest.get('reverse_complement', 'scalar') != name):
                     raise RuntimeError(f'{folder}: unexpected quality or reverse-complement method')
+            if args.errors:
+                manifest = json.loads((folder/'simulation_manifest.json').read_text())
+                if (manifest['quality_sampler'] != 'avx2' or manifest['reverse_complement'] != 'avx2'
+                        or manifest.get('base_call_method','phase4') != name):
+                    raise RuntimeError(f'{folder}: unexpected method')
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
             writer.writerow(dict(row, stage=name, r1_sha256=r1, r2_sha256=r2))

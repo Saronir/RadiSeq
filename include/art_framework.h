@@ -12,7 +12,6 @@
 class ART {
     static std::vector<double> read_pair_orientation_dist, read_artifacts_rate_dist;
     static radiseq::quality::Sampler quality_r1, quality_r2;
-    static double baseCall_error_probability[80];
     static int read_length, GC_binSize;
     static long sample_gc_start(const radiseq::SegmentContext&, long last_start, int threadID);
     static long sample_start(const radiseq::SegmentContext&, long last_start, int threadID);

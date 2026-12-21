@@ -31,13 +31,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
     comparison = p.add_mutually_exclusive_group()
+    comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
     comparison.add_argument('--reverse', type=Path, metavar='PHASE3_BINARY')
     comparison.add_argument('--samplers', type=Path, metavar='PHASE2_BINARY')
     args = p.parse_args()
     stages = ('phase2','binary','avx2','alias','auto') if args.samplers else STAGES
     if args.reverse:
         stages = ('phase3','scalar','avx2','avx512','auto')
+    if args.errors:
+        stages = ('phase4','scalar','bulk','avx2','avx512','auto')
     env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
+    env['RADISEQ_BASE_CALL'] = 'scalar'
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         ref = base/'ref.fa'
@@ -61,6 +65,11 @@ def main():
                         exe = args.reverse if name=='phase3' else ROOT/'objects-native/lto/RadiSeq'
                         env['RADISEQ_QUALITY_SAMPLER'] = 'avx2'
                         env['RADISEQ_REVERSE_COMPLEMENT'] = 'scalar' if name=='phase3' else name
+                    if args.errors:
+                        exe = args.errors if name=='phase4' else ROOT/'objects-native/lto/RadiSeq'
+                        env['RADISEQ_QUALITY_SAMPLER'] = 'avx2'
+                        env['RADISEQ_REVERSE_COMPLEMENT'] = 'avx2'
+                        env['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
                     folder = base/f'{mode}-{length}-{paired}-{threads}-{name}'
                     cfg = base/'settings.txt'
                     settings = dict(sequencing_protocol='WGS', enable_sdd_damage=False,
@@ -96,6 +105,10 @@ def main():
                         resolved = {'phase3':'scalar', 'auto':'avx2'}.get(name, name)
                         if (manifest.get('quality_sampler') != 'avx2' or
                                 manifest.get('reverse_complement','scalar') != resolved):
+                            raise ValueError(f'Unexpected method for {folder}')
+                    if args.errors:
+                        if (manifest['quality_sampler']!='avx2' or manifest['reverse_complement']!='avx2'
+                                or manifest.get('base_call_method','phase4')!=('avx2' if name=='auto' else name)):
                             raise ValueError(f'Unexpected method for {folder}')
                     # Alias preserves the distribution but permutes the draw-to-Q mapping.
                     group = 'alias' if name=='alias' else 'exact'

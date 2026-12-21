@@ -18,9 +18,10 @@ using BulkAllocation=std::unordered_map<std::size_t,FragmentCount>;
 // draws yield the same multinomial law: X_i ~ Binomial(remaining, w_i/suffix_i).
 // Suffix sums avoid cancellation from subtracting many large earlier weights.
 // FASTA weights use alternating header/sequence entries; keys are 1-based.
+template<class Generator>
 inline std::vector<BulkAllocation> allocate_bulk_fragments(
         const std::vector<std::vector<double>>& weights,FragmentCount total,
-        int nominal_cells,std::mt19937& gen) {
+        int nominal_cells,Generator& gen) {
     if(weights.empty() || nominal_cells<=0 || total<0)
         throw std::runtime_error("Invalid bulk allocation inputs");
     std::vector<BulkAllocation> allocations(weights.size());
