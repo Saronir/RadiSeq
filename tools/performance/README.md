@@ -154,6 +154,8 @@ RADISEQ_QUALITY_SAMPLER=alias ./objects-native/lto/RadiSeq Parameters.txt
 | indexed | Select an interval by high bits, preserving the binary sampler’s seeded outputs. |
 | binary | Original integer lower_bound search. |
 | avx2 | Compare thresholds in groups of eight. Fail if unavailable. |
+| simd256 | Gather indexed scores for eight cycles using AVX2. |
+| simd512 | Gather indexed scores for sixteen cycles using AVX-512F and BW. |
 | alias | Integer Walker alias. Match the same probability law with different seeded reads. |
 
 A portable build uses function-specific AVX2 targeting on GCC/Clang x86.
@@ -492,3 +494,56 @@ wall times. Rerun the summary with `python3 tools/performance/phase7_summary.py 
 On standard, 2,400 million emitted bases must finish within 3.000 seconds
 for 800 Mbp/s and 2.400 seconds for 1,000 Mbp/s. Check the end-to-end
 medians on the target host before drawing conclusions about either goal.
+
+## Phase 8 · SIMD quality sampling
+
+Run from the repository root on the Ryzen 7 7700X with the existing
+RadiSeq-Bench v1.1 directory. One invocation builds, validates and times
+all three configurations.
+
+```bash
+bash tools/performance/phase8.sh
+```
+
+The runner uses the phase 7 indexed sampler at `ae53f0d` as its baseline.
+Both SIMD options run the same candidate binary at `f49b6f0`. The log
+therefore shows the same executable path for both. The runner checks the
+selected algorithm in every manifest. Base calls stay on AVX-512 and
+reverse complementation stays on AVX2. All builds use native GCC LTO.
+
+The new samplers parallelize consecutive cycles of the same read. The
+phase 3 `avx2` setting instead compares thresholds within one cycle. The
+new paths require compatible libstdc++ ticket mapping and CPU support.
+Explicit unavailable selections fail. With a standard worker engine,
+the indexed scalar path preserves that engine's original distribution.
+The standard sweep uses bulk workers. For those workers, a group with
+a rejected ticket or an MT block boundary is sampled in scalar order.
+A dense bucket uses a full lookup with the same ticket. The final six
+cycles of a 150-base read are scalar for either width.
+
+### Measurements
+
+The default 16-CPU run uses 96 MiB segment memory, 4,096 fragments per job,
+automatic in-flight limits and plain PE150 reads. Each trial emits eight
+million pairs. The three warmups and 18 timed runs together write about
+118 GB of FASTQ. Each trial is removed after validation. Allow at least
+10 GB of free space on the same filesystem as previous runs.
+
+- Six timed rounds use each possible configuration order once. Each round
+  uses one seed for all three methods. Changing `REPEATS` to a multiple
+  of six retains this balance.
+- `trials.csv` records end-to-end times, CPU use, memory, FASTQ digests
+  and sample statistics. `summary.csv` reports the median and range.
+  Use `vs_base_pct` to compare either candidate with phase 7.
+- `micro.csv` measures each mate independently on one logical CPU.
+  Each invocation generates 30 million scores, including the rolling
+  checksum in the timed loop. This check also compares the next MT word.
+- The last table shows the median of paired wall-time savings and the
+  number of rounds each candidate won. Larger positive savings are better.
+  Reprint it with `python3 tools/performance/phase8_summary.py DIRECTORY`.
+
+The pinned test builds are temporary. The normal default remains indexed.
+For a smaller run use `PROFILE=quick CPUS=8 bash tools/performance/phase8.sh`.
+The full comparison requires AVX2, POPCNT and AVX-512F/BW. It runs only
+RadiSeq. Keep the standard workload for comparisons with the 805.27 Mbp/s
+Ryzen result.

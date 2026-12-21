@@ -95,6 +95,35 @@ static void check_simd(const QualityProfile& profile) {
     }
 }
 
+// Construct CDFs around the very tickets that the bulk stream will draw.
+// This exercises equality at the inclusive cutoff and its one-ticket neighbor
+// on every lane, including scores at both ends of the permitted range.
+static void check_simd_endpoints() {
+    std::seed_seq seed{448,314,25};
+    std::mt19937 oracle(seed);
+    std::uniform_int_distribution<int> draw(2,outcomes+1);
+    QualityProfile profile;
+    std::vector<short> expected;
+    for(unsigned i=0;i<64;++i){
+        const auto x=static_cast<unsigned>(draw(oracle));
+        const bool first=(i/16)%2==0;
+        const auto threshold=first ? x : x-1;
+        const unsigned short a=i<32 ? 0 : 79, b=i<32 ? 79 : 0;
+        profile.push_back({{threshold,a},{outcomes+1,b}});
+        expected.push_back(first ? a : b);
+    }
+    const auto next=oracle();
+    for(auto method : {Method::simd256,Method::simd512}){
+        if(!available(method)) continue;
+        const Sampler sampler(profile,method);
+        rng::local_mt[0].seed_read(seed,true);
+        std::vector<short> actual;
+        sampler.fill(actual,64,0);
+        require(actual==expected,"wrong score at inclusive SIMD threshold");
+        require(rng::local_mt[0]()==next,"wrong word after SIMD threshold test");
+    }
+}
+
 static void stress_simd() {
     // Force a full CDF lookup on nearly every lane of every bucket.
     QualityCdf row;
@@ -237,6 +266,7 @@ int main() try {
     edges.push_back({{1,0},{65537,1},{65538,2},{65539,3},{65540,4},{10000001,79}});
     check_profile(edges);
     stress_simd();
+    check_simd_endpoints();
     std::cout << "PASS " << profiles << " profiles, " << cycles << " cycles, "
               << edges.size() << " custom cycles, AVX2=" << have_avx2() << '\n';
 } catch (const std::exception& e) {

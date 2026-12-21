@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from itertools import permutations
 import os
 from pathlib import Path
 import platform
@@ -14,7 +15,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 PHASE6 = dict(phase5='avx2', load='avx2', direct='avx2', buckets='indexed', tickets='indexed')
 PHASE7 = dict.fromkeys(('phase6','scan','fast','template'), 'indexed')
-SAMPLERS = {**PHASE6, **PHASE7}
+PHASE8 = dict(phase7='indexed', simd256='simd256', simd512='simd512')
+SAMPLERS = {**PHASE6, **PHASE7, **PHASE8}
 ERROR_METHOD = os.environ.get('P6_BASE_CALL','avx2')
 
 
@@ -49,6 +51,7 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--phase8', action='store_true')
     comparison.add_argument('--phase7', action='store_true')
     comparison.add_argument('--phase6', action='store_true')
     comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
@@ -60,8 +63,9 @@ def main():
     stages = ('binary','avx2','alias') if args.samplers else STAGES
     if args.reverse:
         stages = ('scalar','avx2','avx512')
-    if args.phase6 or args.phase7:
-        stages = tuple(PHASE7 if args.phase7 else PHASE6)
+    if args.phase6 or args.phase7 or args.phase8:
+        methods = PHASE8 if args.phase8 else PHASE7 if args.phase7 else PHASE6
+        stages = tuple(methods)
         identities = {}
     if args.errors:
         stages = ('phase4','bulk','avx2','avx512')
@@ -104,14 +108,21 @@ def main():
     if args.errors:
         meta.update(quality_sampler='avx2', reverse_complement='avx2',
                     phase4_baseline='26eae2938217da80de65be91fc1f472fffd5c6d3')
-    if args.phase6 or args.phase7:
-        meta.update(quality_samplers=PHASE7 if args.phase7 else PHASE6, reverse_complement='avx2', base_call_method=ERROR_METHOD,
+    if args.phase6 or args.phase7 or args.phase8:
+        meta.update(quality_samplers=methods, reverse_complement='avx2', base_call_method=ERROR_METHOD,
                     order_seed=83)
     order = random.Random(83)
     schedule = []
+    rotations = []
     for rep in range(args.repeats+1):
-        block = list(stages)
-        order.shuffle(block)
+        if args.phase8 and rep:
+            if not rotations:
+                rotations = list(permutations(stages))
+                order.shuffle(rotations)
+            block = rotations.pop()
+        else:
+            block = list(stages)
+            order.shuffle(block)
         schedule.extend((name,rep) for name in block)
     bench.dump(out/'experiment.json', dict(meta, schedule=schedule, cpus=args.cpus))
     hashes = {}
@@ -136,7 +147,7 @@ def main():
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
             else:
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar'
-            if args.phase6 or args.phase7:
+            if args.phase6 or args.phase7 or args.phase8:
                 phase6_env(os.environ, name)
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
@@ -160,10 +171,10 @@ def main():
                 if (manifest['quality_sampler'] != 'avx2' or manifest['reverse_complement'] != 'avx2'
                         or manifest.get('base_call_method','phase4') != name):
                     raise RuntimeError(f'{folder}: unexpected method')
-            if args.phase6 or args.phase7:
+            if args.phase6 or args.phase7 or args.phase8:
                 manifest = json.loads((folder/'simulation_manifest.json').read_text())
                 check_phase6(manifest, name)
-                if args.phase7:
+                if args.phase7 or args.phase8:
                     check_identity(manifest, identities, meta['reference_sha256'])
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
