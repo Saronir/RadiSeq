@@ -130,7 +130,8 @@ RADISEQ_QUALITY_SAMPLER=alias ./objects-native/lto/RadiSeq Parameters.txt
 
 | Setting | Behavior |
 |---|---|
-| auto | Use AVX2 where supported and binary elsewhere. |
+| auto | Use indexed quality from phase 6 onward. |
+| indexed | Select an interval by high bits, preserving the binary sampler’s seeded outputs. |
 | binary | Original integer lower_bound search. |
 | avx2 | Compare thresholds in groups of eight. Fail if unavailable. |
 | alias | Integer Walker alias. Match the same probability law with different seeded reads. |
@@ -263,3 +264,77 @@ with the standard scalar distribution. Explicit unavailable paths fail.
 The full four-way experiment requires all paths. Use make test-base-call
 for the subset available on a different host. Use portable builds when
 moving executables to CPUs with different instruction sets.
+
+## Phase 6 · Profile and compare five pinned builds
+
+On Linux x86-64 with GCC, binutils, AVX2 and RadiSeq-Bench v1.1, run
+
+```bash
+bash tools/performance/phase6.sh
+```
+
+This runs RadiSeq only. It rebuilds five commits, tests the optimized
+sampler against the standard engine and checks exact FASTQ replay in 60
+simulations. Each matched round uses a shared seed and shuffled build order.
+The comparison fixes AVX2 reverse complementation and AVX2 errors. Set
+P6_BASE_CALL=avx512 or P6_BASE_CALL=bulk to change the error path for all
+five builds together. To compare on the 7700X with its fastest observed
+phase 5 error setting, run
+
+```bash
+P6_BASE_CALL=avx512 bash tools/performance/phase6.sh
+```
+
+The default workload is 120 Mb at 20×, 16 logical CPUs, 96 MiB segment
+budget, one warmup and five timed trials per build. With two extra profile
+runs this writes about 180 GB cumulatively. Keep about 10 GB free for one
+trial and build files. The temporary executables are removed on exit.
+Results are under integration-results/phase6-TIMESTAMP. An optional first
+argument sets a fresh results directory. To reproduce the smaller VM run
+
+```bash
+PROFILE=quick CPUS=8 REPEATS=7 bash tools/performance/phase6.sh
+```
+
+| Stage | Commit | Change over preceding stage |
+|---|---|---|
+| phase5 | 918565d | Actual previous release on this branch |
+| load | ed475b2 | Classify reference bytes by table and uppercase during extraction |
+| direct | a89abeb | Select the worker engine once per read and store qualities by index |
+| buckets | db65454 | Index each cycle’s cumulative probabilities by the high bits of the draw |
+| tickets | e178839 | Specialize the fixed uniform range while preserving rejection draws |
+
+The last two stages replace the AVX2 quality comparison with an indexed
+lookup. They retain direct bulk-engine access. The original binary, alias
+and AVX2 choices remain available. The index uses 612 bytes per cycle
+plus the CDF, about 179 KiB of index entries for both 150-cycle mates.
+The fixed-range implementation checks the standard-library mapping and
+uses the library distribution on unsupported builds. To test that fallback
+at compile time define RADISEQ_STD_QUALITY_DRAWS.
+
+### Reading the measurements
+
+For PE150, throughput in Mbp/s is audited read pairs × 300 ÷ 1,000,000 ÷
+elapsed seconds. Both mates contribute even where they overlap. The clock
+starts immediately before launching the CPU-pinned command and stops at
+process exit. It includes reference ingestion, simulation, FASTQ writing
+and close. Synthetic input creation, auditing, profiling and hash checks
+are outside the timed runs. The benchmark does not force a physical disk
+flush. Throughput alone cannot establish fidelity or equivalent model cost.
+
+- summary.csv gives medians, ranges, percentage change from the previous
+  row and change from phase 5. trials.csv includes warmup as repeat zero,
+  both FASTQ digests, CPU seconds, peak RSS and audit fields.
+- micro.csv measures 30 million quality draws per trial including a checksum.
+  Each method must match every other checksum and the next raw RNG word
+  for its mate. The load stage has identical quality code to phase 5.
+- profile.csv comes from two additional runs with matched warmup hashes.
+  A Linux SIGPROF sampler records instruction pointers in each simulator.
+  Symbols are approximate under LTO and sampling can favor some threads.
+  Divide by in_executable for a share of RadiSeq code samples, or by total
+  to include libraries. These percentages do not measure wall time or
+  waiting. Set SAMPLE=0 to omit these runs on hosts that restrict profiling.
+- experiment.json, revisions.txt and compiler.txt identify the build inputs.
+  Historical experiments with a previous control and the working checkout
+  as candidate can change as the checkout advances. The phase 6 comparison
+  pins all five builds.

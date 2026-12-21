@@ -357,3 +357,87 @@ words/s. The scalar, bulk, AVX2 and AVX-512 error loops reached 210.49,
   a nontrivial ticket. Unsupported builds and standard engines retain
   std::uniform_int_distribution. Use RADISEQ_STD_QUALITY_DRAWS at compile
   time to exercise that fallback. Auto now requests indexed quality.
+
+### Phase 6 measurements · 2026-12-20
+
+AMD EPYC 9V74 VM, 8 logical CPUs, GCC 14.2 native LTO. The quick profile
+uses a 30 Mb synthetic reference at 10×, 1,000,000 PE150 pairs,
+HiSeq2500_v150, 96 MiB segment budget and uncompressed FASTQ. Both
+reverse complementation and base-call errors used AVX2 throughout.
+One warmup per build, then seven shuffled rounds with matched seeds.
+Each rate counts both mates over process wall time. Percentages compare
+medians. Wins use the preceding build and the same seed.
+
+| Stage | Median Mbp/s | Min–max | Step | vs phase 5 | Wins | Wall s | CPU s | Median peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Phase 5 | 164.92 | 148.83–195.84 | — | — | — | 1.819 | 4.810 | 187.9 |
+| Load | 170.25 | 154.10–206.73 | +3.23% | +3.23% | 5/7 | 1.762 | 4.813 | 187.0 |
+| Direct | 196.70 | 157.33–217.86 | +15.54% | +19.27% | 4/7 | 1.525 | 4.259 | 188.0 |
+| Buckets | 203.66 | 160.87–246.33 | +3.54% | +23.49% | 3/7 | 1.473 | 4.102 | 185.3 |
+| Tickets | 207.17 | 181.33–242.40 | +1.73% | +25.62% | 4/7 | 1.448 | 3.774 | 184.0 |
+
+The final build beat phase 5 in all seven matched rounds. Individual
+steps were noisy. In particular, the indexed table alone won only three
+rounds over direct AVX2. The combined indexed and fixed-range build
+beat direct AVX2 in five rounds. Keep AVX2 explicitly selectable.
+A matched 7700X run is needed to determine the ranking there.
+
+| Single-core quality draws, millions/s | Phase 5 | Direct | Buckets | Tickets |
+|---|---:|---:|---:|---:|
+| R1 | 152.46 | 175.47 | 194.69 | 305.84 |
+| R2 | 158.84 | 187.09 | 201.96 | 317.51 |
+
+These medians include a per-score checksum. Every 30-million-draw trial
+matched its mate-specific checksum and subsequent RNG word. Load uses
+the same sampler as phase 5 and was omitted from this isolated test.
+
+### What the profile showed
+
+The initial eight-CPU profile attributed 280 of 521 executable samples
+to quality filling and worker integer draws together. Character
+classification and case conversion were visible in libc. That motivated
+the four changes above. A separate matched check on the warmup seed
+produced the following flat SIGPROF counts with the included profiler.
+
+| Symbol or group | Phase 5 | Tickets |
+|---|---:|---:|
+| All samples, including shared libraries | 785 | 621 |
+| In the RadiSeq executable | 571 | 488 |
+| Quality fill including inlined work | 211 | 212 |
+| Standalone uniform integer distribution | 95 | 5 |
+| AVX2 base-call screening | 100 | 92 |
+| MT19937 refill | 45 | 44 |
+| libc isspace, isalpha and toupper | 80 | 0 |
+
+Quality filling (43.4%), AVX2 error screening (18.9%) and generator refill
+(9.0%) remain the largest named regions within the final executable.
+Integer distribution samples can include non-quality callers. Inlining,
+signal delivery across threads and VM scheduling affect attribution.
+Use these samples to prioritize further profiling. They do not quantify
+wall time spent waiting for work or writing to disk.
+
+### Phase 6 validation
+
+- All 40 timed and warmup runs passed output audits and produced identical
+  R1 and R2 hashes within each seed. Both additional profile runs matched
+  warmup hashes. The timing tables exclude profiling.
+- All 60 replay runs with AVX2 errors passed. Repeating those 60 runs with
+  AVX-512 errors also passed. This covers paired and unpaired, single
+  and bulk, gzip, artifacts, indels and three thread budgets.
+- Tested 14 quality profiles, 1,568 real cycles and 83 custom cycles.
+  Checked CDF boundaries, bucket edges, score vectors and the next MT
+  word against the standard engine. Tested all 256 byte classifications.
+- Five builds agreed on FASTQ bytes and reference identity for mixed case
+  and whitespace. All rejected invalid symbols, an empty record, a duplicate
+  ID, sequence before a header and a non-ASCII sequence byte.
+- Default and native LTO tests passed. Every new stage passed simulation
+  modes, mutation replay, release safety and INDUCE-seq tests.
+- Dedicated tests passed with AddressSanitizer and UndefinedBehaviorSanitizer
+  with leak checking disabled under the host tracer. A separate build
+  disabled both AVX2 quality sampling and specialized ticket generation.
+- A clean checkout ran phase6.sh with the smoke workload and reproduced
+  the five executable hashes. The smoke timings are excluded.
+
+[Trial data](results/phase6-trials.csv) · [Summary](results/phase6-summary.csv) ·
+[Quality timings](results/phase6-micro.csv) · [Profile](results/phase6-profile.csv) ·
+[Metadata](results/phase6-experiment.json) · [Runner guide](README.md)

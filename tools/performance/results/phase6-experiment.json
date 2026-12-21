@@ -1,0 +1,259 @@
+{
+  "options": {
+    "profile": "quick",
+    "memory": 96,
+    "seed": 424242,
+    "timeout": 3600,
+    "keep": true,
+    "repeats": 7,
+    "warmups": 1
+  },
+  "cpu_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "pairs": 1000000,
+  "builds": {
+    "phase5": {
+      "version": "phase5",
+      "sha256": "797f9053b0ed2de060b169f0523d26b258bd396793a471cb1b7083fe5c957cfe",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      },
+      "commit": "918565d434c2e113e1919f73992ef826c109640e"
+    },
+    "load": {
+      "version": "load",
+      "sha256": "30f5c5ae7deb1ae1f79052f844c7482be1df1b331134a8162e9559386e487b28",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      },
+      "commit": "ed475b2640405b89ffdfcb98fac54f9c40ac4c8c"
+    },
+    "direct": {
+      "version": "direct",
+      "sha256": "c98dcb08c3b8d3aa544601ccea3913ded2975f2943484d039ded6fcc8a0c19f4",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      },
+      "commit": "a89abebef715ca5f97361a6adab28352d17b23c7"
+    },
+    "buckets": {
+      "version": "buckets",
+      "sha256": "794664ffca6d4077327328068f58ae74cef4b40e10c1883f402f49f6e8a2ac82",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      },
+      "commit": "db6545442eca756e04e634914f2d98c1d70911b6"
+    },
+    "tickets": {
+      "version": "tickets",
+      "sha256": "ad5410a11ec299fa8255fa1b06526024008d27bc7e01db69824861769555bc0a",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      },
+      "commit": "e1788393b3d5f35ce5a334f4f4cbe5f0721f77f9"
+    }
+  },
+  "reference_sha256": "a6d5f47158e06a993634f05770539d76bbd5815505e765936fffb711273df95d",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "quality_samplers": {
+    "phase5": "avx2",
+    "load": "avx2",
+    "direct": "avx2",
+    "buckets": "indexed",
+    "tickets": "indexed"
+  },
+  "reverse_complement": "avx2",
+  "base_call_method": "avx2",
+  "order_seed": 83,
+  "schedule": [
+    [
+      "load",
+      0
+    ],
+    [
+      "direct",
+      0
+    ],
+    [
+      "phase5",
+      0
+    ],
+    [
+      "tickets",
+      0
+    ],
+    [
+      "buckets",
+      0
+    ],
+    [
+      "load",
+      1
+    ],
+    [
+      "direct",
+      1
+    ],
+    [
+      "tickets",
+      1
+    ],
+    [
+      "phase5",
+      1
+    ],
+    [
+      "buckets",
+      1
+    ],
+    [
+      "direct",
+      2
+    ],
+    [
+      "phase5",
+      2
+    ],
+    [
+      "buckets",
+      2
+    ],
+    [
+      "tickets",
+      2
+    ],
+    [
+      "load",
+      2
+    ],
+    [
+      "direct",
+      3
+    ],
+    [
+      "load",
+      3
+    ],
+    [
+      "tickets",
+      3
+    ],
+    [
+      "buckets",
+      3
+    ],
+    [
+      "phase5",
+      3
+    ],
+    [
+      "tickets",
+      4
+    ],
+    [
+      "phase5",
+      4
+    ],
+    [
+      "buckets",
+      4
+    ],
+    [
+      "load",
+      4
+    ],
+    [
+      "direct",
+      4
+    ],
+    [
+      "tickets",
+      5
+    ],
+    [
+      "direct",
+      5
+    ],
+    [
+      "phase5",
+      5
+    ],
+    [
+      "load",
+      5
+    ],
+    [
+      "buckets",
+      5
+    ],
+    [
+      "tickets",
+      6
+    ],
+    [
+      "direct",
+      6
+    ],
+    [
+      "load",
+      6
+    ],
+    [
+      "buckets",
+      6
+    ],
+    [
+      "phase5",
+      6
+    ],
+    [
+      "phase5",
+      7
+    ],
+    [
+      "buckets",
+      7
+    ],
+    [
+      "direct",
+      7
+    ],
+    [
+      "load",
+      7
+    ],
+    [
+      "tickets",
+      7
+    ]
+  ],
+  "cpus": 8,
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "flags": "-O3 -std=c++17 -pthread -march=native -ffp-contract=off -flto=auto",
+  "suite_files": {
+    "bench.py": "46aa5a14c2d8647f45ba59fa29ffd63bdc0969d3ebf4e9b140826099ff8281a6",
+    "adapters.py": "49fc563cb3703044ef611c8e43895adf2525fc9ab74aed215eff847443eeb2ed",
+    "audit.cpp": "79503417b29a7302d6588d81d8cd9cc979a59c18abbd9580767bf8502ff492dc"
+  },
+  "profiling": "Separate untimed warmup seed reruns, Linux ITIMER_PROF 1 ms requested interval, symbol attribution via nm and dladdr"
+}

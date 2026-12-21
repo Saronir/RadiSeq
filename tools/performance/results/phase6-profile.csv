@@ -1,0 +1,77 @@
+stage,cpus,module,symbol,samples,total,in_executable
+phase5,8,RadiSeq,"radiseq::quality::Sampler::fill(std::vector<short, std::allocator<short> >&, int, int) const",211,785,571
+phase5,8,RadiSeq,"radiseq::basecall::(anonymous namespace)::avx2(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, std::vector<short, std::allocator<short> >&, radiseq::basecall::Probabilities const&, rng::BulkMT&)",100,785,571
+phase5,8,RadiSeq,"int std::uniform_int_distribution<int>::operator()<rng::WorkerEngine>(rng::WorkerEngine&, std::uniform_int_distribution<int>::param_type const&) [clone .isra.0]",95,785,571
+phase5,8,libc.so.6,?,82,785,571
+phase5,8,RadiSeq,rng::BulkMT::refill(),45,785,571
+phase5,8,libc.so.6,isspace,32,785,571
+phase5,8,libc.so.6,toupper,31,785,571
+phase5,8,RadiSeq,"radiseq::reference_identity(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, int, int, bool)",22,785,571
+phase5,8,libc.so.6,isalpha,17,785,571
+phase5,8,RadiSeq,"ART::generate_paired_reads_with_indel(radiseq::SegmentContext const&, ART&, ART&, int, std::vector<double, std::allocator<double> > const&, int)",16,785,571
+phase5,8,RadiSeq,"ART::make_indel_map(int, bool)",16,785,571
+phase5,8,RadiSeq,"(anonymous namespace)::append_fastq_record(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, ART&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, bool, int, std::vector<short, std::allocator<short> >&) [clone .lto_priv.0]",14,785,571
+phase5,8,RadiSeq,"double std::generate_canonical<double, 53ul, rng::WorkerEngine>(rng::WorkerEngine&)",11,785,571
+phase5,8,RadiSeq,"getNextChromSeq_MM(char const*, unsigned long, unsigned long&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, bool) [clone .constprop.0]",10,785,571
+phase5,8,RadiSeq,"rng::binomial_distribution(double, unsigned long, int)",10,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_appendEPKcm,9,785,571
+phase5,8,libm.so.6,?,9,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_replaceEmmPKcm,9,785,571
+phase5,8,libc.so.6,__libc_free,7,785,571
+phase5,8,RadiSeq,"ART::read_maker(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int)",7,785,571
+phase5,8,RadiSeq,NGSsdd::initialize_reference_layout(NGSParameters&),5,785,571
+phase5,8,RadiSeq,"(anonymous namespace)::SequencingEngine::sequence_cell(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, double, std::unordered_map<unsigned long, long, std::hash<unsigned long>, std::equal_to<unsigned long>, std::allocator<std::pair<unsigned long const, long> > > const*, (anonymous namespace)::FastqWriter&, (anonymous namespace)::FastqWriter*)::{lambda()#2}::operator()() const::{lambda()#1}::operator()() const [clone .lto_priv.0]",5,785,571
+phase5,8,libcrypto.so.3,?,3,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE14_M_replace_auxEmmmc,3,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9push_backEc,2,785,571
+phase5,8,RadiSeq,"ART::add_baseCall_error(std::vector<short, std::allocator<short> >&, int)",2,785,571
+phase5,8,RadiSeq,_init,1,785,571
+phase5,8,libc.so.6,pthread_cond_signal,1,785,571
+phase5,8,libstdc++.so.6,_ZdlPvm,1,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERmm,1,785,571
+phase5,8,libstdc++.so.6,?,1,785,571
+phase5,8,libstdc++.so.6,_Znwm,1,785,571
+phase5,8,RadiSeq,"std::vector<short, std::allocator<short> >::reserve(unsigned long)",1,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm,1,785,571
+phase5,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_mutateEmmPKcm,1,785,571
+phase5,8,libc.so.6,__close_nocancel,1,785,571
+phase5,8,libc.so.6,unlinkat,1,785,571
+phase5,8,libc.so.6,rmdir,1,785,571
+tickets,8,RadiSeq,"radiseq::quality::Sampler::fill(std::vector<short, std::allocator<short> >&, int, int) const",212,621,488
+tickets,8,libc.so.6,?,92,621,488
+tickets,8,RadiSeq,"radiseq::basecall::(anonymous namespace)::avx2(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, std::vector<short, std::allocator<short> >&, radiseq::basecall::Probabilities const&, rng::BulkMT&)",92,621,488
+tickets,8,RadiSeq,rng::BulkMT::refill(),44,621,488
+tickets,8,RadiSeq,"double std::generate_canonical<double, 53ul, rng::WorkerEngine>(rng::WorkerEngine&)",19,621,488
+tickets,8,RadiSeq,"ART::make_indel_map(int, bool)",19,621,488
+tickets,8,RadiSeq,"ART::generate_paired_reads_with_indel(radiseq::SegmentContext const&, ART&, ART&, int, std::vector<double, std::allocator<double> > const&, int)",16,621,488
+tickets,8,RadiSeq,"(anonymous namespace)::append_fastq_record(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, ART&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, bool, int, std::vector<short, std::allocator<short> >&) [clone .lto_priv.0]",15,621,488
+tickets,8,RadiSeq,"getNextChromSeq_MM(char const*, unsigned long, unsigned long&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, bool, bool) [clone .constprop.0]",14,621,488
+tickets,8,RadiSeq,"radiseq::reference_identity(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int, int, int, bool)",12,621,488
+tickets,8,RadiSeq,"ART::read_maker(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, int)",8,621,488
+tickets,8,libm.so.6,?,8,621,488
+tickets,8,libcrypto.so.3,?,6,621,488
+tickets,8,RadiSeq,"rng::binomial_distribution(double, unsigned long, int)",6,621,488
+tickets,8,RadiSeq,"radiseq::rc::Counts radiseq::rc::(anonymous namespace)::avx2<false>(char const*, char*, unsigned long)",6,621,488
+tickets,8,RadiSeq,"(anonymous namespace)::SequencingEngine::sequence_cell(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, double, std::unordered_map<unsigned long, long, std::hash<unsigned long>, std::equal_to<unsigned long>, std::allocator<std::pair<unsigned long const, long> > > const*, (anonymous namespace)::FastqWriter&, (anonymous namespace)::FastqWriter*)::{lambda()#2}::operator()() const::{lambda()#1}::operator()() const [clone .lto_priv.0]",6,621,488
+tickets,8,RadiSeq,NGSsdd::initialize_reference_layout(NGSParameters&),5,621,488
+tickets,8,RadiSeq,"int std::uniform_int_distribution<int>::operator()<rng::BulkMT>(rng::BulkMT&, std::uniform_int_distribution<int>::param_type const&) [clone .isra.0]",5,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_replaceEmmPKcm,4,621,488
+tickets,8,libc.so.6,malloc,4,621,488
+tickets,8,libm.so.6,logf64,3,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_appendEPKcm,3,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9push_backEc,2,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEm,2,621,488
+tickets,8,RadiSeq,"std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::assign(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, unsigned long, unsigned long) [clone .isra.0]",2,621,488
+tickets,8,RadiSeq,"void std::seed_seq::generate<unsigned int*>(unsigned int*, unsigned int*)",2,621,488
+tickets,8,RadiSeq,"ART::sample_gc_start(radiseq::SegmentContext const&, long, int)",2,621,488
+tickets,8,libc.so.6,__close_nocancel,2,621,488
+tickets,8,libstdc++.so.6,_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_,1,621,488
+tickets,8,RadiSeq,"radiseq::rc::Counts radiseq::rc::(anonymous namespace)::avx2<true>(char const*, char*, unsigned long)",1,621,488
+tickets,8,libc.so.6,__munmap,1,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE14_M_replace_auxEmmmc,1,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4swapERS4_,1,621,488
+tickets,8,RadiSeq,"ART::add_baseCall_error(std::vector<short, std::allocator<short> >&, int)",1,621,488
+tickets,8,libstdc++.so.6,_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_mutateEmmPKcm,1,621,488
+tickets,8,RadiSeq,"ART::sample_start(radiseq::SegmentContext const&, long, int)",1,621,488
+tickets,8,libc.so.6,__libc_free,1,621,488
+tickets,8,libc.so.6,unlinkat,1,621,488
