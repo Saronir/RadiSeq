@@ -83,3 +83,63 @@ approximate because instrumentation, inlining and symbol attribution affect
 results. Compare throughput only with uninstrumented binaries. For additional
 tests run `make -j6 test` and
 `make integration-modes integration-replay integration-induce integration-safety`.
+
+## Phase 3 · Quality sampling
+
+From the repository root run the following command for the standard 16-CPU,
+96 MiB comparison. It requires the phase 2 parent commit fd67f5e, Linux x86
+with AVX2, GCC, and the same RadiSeq-Bench v1.1 installation. Keep the Git
+history so git archive can build the original reference executable.
+
+```bash
+bash tools/performance/phase3.sh
+```
+
+For the smaller experiment recorded in the change log use
+
+```bash
+CPUS=8 PROFILE=quick REPEATS=5 bash tools/performance/phase3.sh integration-results/phase3-quick
+```
+
+The script builds both versions with PERF=lto. It checks CDF endpoints and
+alias probabilities, tests four replay fixtures across three thread budgets,
+then shuffles the three methods within each pass. It writes the results under
+integration-results/quality-<timestamp> unless given a fresh path. The default
+is one warmup and five timed trials for each of three methods. Allow about
+100 GB of cumulative FASTQ writes for the standard comparison. Only the
+current trial needs to fit on disk. The earlier six-build phase 1 and 2
+script is independent. No other simulator runs in the phase 3 experiment.
+
+- `summary.csv` reports throughput medians and ranges. Use vs_base_pct for
+  comparisons with the original phase 2 binary. step_pct compares adjacent rows.
+- `trials.csv` records both mate hashes, quality statistics, wall time,
+  CPU seconds and peak RSS. See the individual trial folders for cycle data.
+- `micro.csv` isolates the current binary's three sampler paths with the
+  same RNG, result vector and rolling checksum. One worker draws 30 million
+  scores per invocation, separately for the HiSeq2500 v150 R1 and R2 profiles.
+
+### Selecting the sampler
+
+Unset RADISEQ_QUALITY_SAMPLER or set it to auto for the normal build.
+Simulation manifests include the resolved quality_sampler when generating
+reads. The setting applies to WGS and INDUCE-seq. For one invocation use
+
+```bash
+RADISEQ_QUALITY_SAMPLER=alias ./objects-native/lto/RadiSeq Parameters.txt
+```
+
+| Setting | Behavior |
+|---|---|
+| auto | Use AVX2 where supported and binary elsewhere. |
+| binary | Original integer lower_bound search. |
+| avx2 | Compare thresholds in groups of eight. Fail if unavailable. |
+| alias | Integer Walker alias. Match the same probability law with different seeded reads. |
+
+A portable build uses function-specific AVX2 targeting on GCC/Clang x86.
+Use the portable build for CPUs other than the compilation host. Native LTO
+may use host-specific instructions elsewhere. Replaying an alias simulation
+requires the same sampler, effective seed, parameters and compatible build.
+The sampler choice is an environment variable, separate from the parameter file.
+
+To benchmark the selected method against the retained external tools,
+run fast_five.py with the same environment setting. The default is auto.

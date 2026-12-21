@@ -106,3 +106,54 @@ The 120 Mb, 20× desktop workload is a separate experiment.
 - Add a three-method driver using a separately built, pinned phase 2 executable.
   The existing six-build runner remains available. Run paired FASTQ audits,
   exact replay and a separate one-worker sampling benchmark with checksums.
+
+### 2026-12-20 · Phase 3 measurements
+
+Phase 2 commit fd67f5e and phase 3 engine a145982 were built with GCC 14.2
+and identical native LTO flags on the AMD EPYC 9V74 VM. RadiSeq-Bench v1.1
+quick used CPUs 0–7, 96 MiB segment budget, 30 Mb synthetic reference at 10×,
+one million PE150 pairs, HiSeq2500 v150 and plain FASTQ. Each pass used the
+same seed for all methods in shuffled order. Seed 424242 was the warmup.
+Seeds 424243–424247 contributed to the medians. Re-measure the baseline for
+each experiment. Earlier 7700X runs at 16 CPUs and 120 Mb are separate.
+
+| Method | Median Mbp/s | Range | vs binary | Wall s | CPU s | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Phase 2 binary | 95.56 | 94.70–103.67 | — | 3.139 | 10.27 | 185.20 |
+| AVX2 | 124.73 | 107.78–135.34 | +30.52% | 2.405 | 6.66 | 188.89 |
+| Walker alias | 122.45 | 111.13–126.38 | +28.14% | 2.450 | 6.91 | 185.92 |
+
+Both optimized methods beat binary search in all five timed passes.
+AVX2 beat Walker in two of five matched passes despite a higher median.
+Their trial ranges overlap. Keep AVX2 as the automatic path for exact
+seeded compatibility. The benchmark does not establish a reliable speed
+difference between AVX2 and Walker. Keep Walker available for experiments.
+
+| Current build, million quality draws/s | R1 | R2 |
+|---|---:|---:|
+| Binary | 87.88 | 82.22 |
+| AVX2 | 219.82 | 216.20 |
+| Walker alias | 207.96 | 207.74 |
+
+These separate single-worker medians include RNG, filling the quality
+vector and computing a checksum. Each trial drew 30 million scores per mate.
+
+All 18 end-to-end runs passed the FASTQ and manifest audits. Both AVX2 mate
+hashes matched phase 2 at every seed. The five timed alias trials differed
+from the matched binary runs by at most 0.0004 in reported mean Q and
+0.0029 percentage points in Q30. Exact per-score mass checks covered 1,568
+cycles in 14 profiles plus 82 synthetic cases. The latter include all widths
+1–80, repeated scores, zero mass and one-ticket bins. All 60 replay simulations
+passed with single/bulk, SE/PE, indels, artifacts, mixed orientations, gzip
+and 1/4/8-thread budgets. Walker reproduced its own output at each budget.
+
+[Raw trials](results/phase3-trials.csv) · [Summary](results/phase3-summary.csv) ·
+[Isolated draw timings](results/phase3-micro.csv) · [Experiment metadata](results/phase3-experiment.json)
+
+All three explicit methods passed make test, simulation modes, mutation
+replay, release safety and INDUCE-seq integration checks. A portable build
+with AVX2 disabled selected binary automatically, reproduced the binary
+R1 checksum and rejected explicit AVX2. Invalid settings were rejected.
+The complete phase3.sh workflow passed a separate one-repeat smoke check
+in a fresh worktree. Both rebuilt executable digests matched this study.
+Smoke timings are excluded from the performance results.
