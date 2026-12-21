@@ -1,3 +1,4 @@
+#include "fastq_buffer.h"
 #include "base_call.h"
 #include "sequencing.h"
 #include "run_integrity.h"
@@ -77,7 +78,7 @@ public:
     }
     ~FastqWriter(){if(file)gzclose(file);if(plain.is_open())plain.close();if(!part.empty())std::remove(part.c_str());}
     FastqWriter(const FastqWriter&)=delete;
-    void write(const std::string& record){
+    void write(std::string_view record){
         radiseq::check_interrupted();
         if(plain.is_open()){plain.write(record.data(),static_cast<std::streamsize>(record.size()));if(!plain)throw std::runtime_error("FASTQ write failed");return;}
         std::size_t offset=0;while(offset<record.size()){
@@ -108,21 +109,11 @@ std::string cell_label(const std::string& name) {
     return name.substr(0, dot);
 }
 
-void append_fastq_record(std::string& record, ART& read, const std::string& id, int mate, bool paired, int thread, std::vector<short>& quality) {
+void append_fastq_record(radiseq::FastqBuffer& record, ART& read, const std::string& id, int mate, bool paired, int thread, std::vector<short>& quality) {
     read.get_read_quality(quality, mate, thread);
     read.add_baseCall_error(quality, thread);
     const auto& sequence = *read.get_final_read_sequence(thread);
-    record += '@'; record += id;
-    if (paired) { record += '/'; record += static_cast<char>('0'+mate); }
-    record += '\n'; record += sequence; record += "\n+\n";
-    // One resize keeps the destination stable throughout the Phred+33 loop.
-    const auto offset = record.size();
-    const auto n = quality.size();
-    record.resize(offset + n);
-    char* const dst = record.data() + offset;
-    const short* const src = quality.data();
-    for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<char>(src[i] + 33);
-    record += '\n';
+    record.append(id,mate,paired,sequence,quality);
 }
 
 // Keep the lease alive until the last alias to the immutable context dies.
@@ -132,8 +123,8 @@ struct AdmittedSegment {
     radiseq::SegmentContextPtr context;
 };
 struct SegmentTask { radiseq::SegmentContextPtr context; Count count=0; };
-struct ReadJob { radiseq::SegmentContextPtr context; Count block=0, first=0, count=0; };
-struct FastqBlock { Count block=0, generated=0; std::uint64_t attempts=0; std::string r1,r2; };
+struct ReadJob { radiseq::SegmentContextPtr context; Count block=0, first=0, count=0; std::size_t slot=0; };
+struct FastqBlock { Count block=0, generated=0; std::uint64_t attempts=0; std::size_t slot=0; };
 
 // All four sequencing modes use this same engine. Each fragment gets one
 // unique index; retries never create additional identifiers or orphan mates.
@@ -215,8 +206,11 @@ public:
         BoundedQueue<SegmentTask> segments(config.segment_queue_capacity);
         BoundedQueue<ReadJob> work(config.work_queue_capacity ? config.work_queue_capacity : automatic);
         BoundedQueue<FastqBlock> output(config.output_queue_capacity ? config.output_queue_capacity : automatic);
-        BoundedQueue<int> credits(capacity);
-        for (std::size_t i=0;i<capacity;++i) credits.push(0);
+        // Slot IDs move through work, output and the reorder map. Returning
+        // an ID through the credit queue transfers exclusive access back.
+        std::vector<radiseq::FastqPair> buffers(capacity);
+        BoundedQueue<std::size_t> credits(capacity);
+        for (std::size_t i=0;i<capacity;++i) credits.push(i);
         std::atomic<bool> failed{false};
         std::atomic<int> workers_left{threads};
         std::exception_ptr first_error;
@@ -245,8 +239,14 @@ public:
                 static_cast<unsigned>(job.block),static_cast<unsigned>(static_cast<std::uint64_t>(job.block)>>32),0x415254U};
             rng::local_mt[worker].seed_read(job_seed,radiseq::basecall::active().apply != nullptr);
             FastqBlock block; block.block=job.block;
-            const auto estimate=static_cast<std::size_t>(job.count)*(2ULL*p.get_read_length()+96ULL);
-            block.r1.reserve(estimate); if (paired) block.r2.reserve(estimate);
+            block.slot=job.slot;
+            auto& buffer=buffers[job.slot];
+            const auto bytes=2ULL*p.get_read_length()+96ULL;
+            if(job.count>std::numeric_limits<std::size_t>::max()/bytes)
+                throw std::length_error("FASTQ block estimate overflow");
+            const auto estimate=static_cast<std::size_t>(job.count*bytes);
+            buffer.r1.reset(estimate);
+            if(paired) buffer.r2.reset(estimate);
             for (Count i=0;i<job.count && !failed.load();++i) {
                 if((i&255)==0)radiseq::check_interrupted();
                 bool success=false;
@@ -261,8 +261,8 @@ public:
                     continue;
                 }
                 const std::string id=job.context->chromosome_id+"_read"+std::to_string(job.first+i);
-                append_fastq_record(block.r1,r1,id,1,paired,worker,quality);
-                if (paired) append_fastq_record(block.r2,r2,id,2,true,worker,quality);
+                append_fastq_record(buffer.r1,r1,id,1,paired,worker,quality);
+                if (paired) append_fastq_record(buffer.r2,r2,id,2,true,worker,quality);
                 ++block.generated;
             }
             return block;
@@ -342,7 +342,7 @@ public:
                 for(Count first=0;first<task.count;) {
                     const Count n=std::min(static_cast<Count>(config.fragments_per_job),task.count-first);
                     auto block=generate_block(ReadJob{task.context,submitted,first,n},0,quality);
-                    out1.write(block.r1); if(paired) out2->write(block.r2);
+                    out1.write(buffers[block.slot].r1.view()); if(paired) out2->write(buffers[block.slot].r2.view());
                     generated+=block.generated; attempts+=block.attempts;
                     ++submitted; ++written; first+=n;
                 }
@@ -360,7 +360,7 @@ public:
                         std::size_t count=0;
                         while(count<wave && first<task.count) {
                             const Count n=std::min(static_cast<Count>(config.fragments_per_job),task.count-first);
-                            if(!work.push(ReadJob{task.context,submitted,first,n})) return false;
+                            if(!work.push(ReadJob{task.context,submitted,first,n,count})) return false;
                             ++submitted; ++count; first+=n;
                         }
                         std::vector<FastqBlock> pending; pending.reserve(count);
@@ -372,7 +372,7 @@ public:
                         if(config.preserve_block_order)
                             std::sort(pending.begin(),pending.end(),[](const auto& a,const auto& b){return a.block<b.block;});
                         for(auto& block:pending) {
-                            out1.write(block.r1); if(paired) out2->write(block.r2);
+                            out1.write(buffers[block.slot].r1.view()); if(paired) out2->write(buffers[block.slot].r2.view());
                             generated+=block.generated; attempts+=block.attempts; ++written;
                         }
                     }
@@ -386,23 +386,25 @@ public:
             try {
                 launch([&]{
                     std::map<Count,FastqBlock> pending;
+                    auto emit=[&](const FastqBlock& ready) {
+                        const auto& data=buffers[ready.slot];
+                        out1.write(data.r1.view());
+                        if(paired) out2->write(data.r2.view());
+                        generated+=ready.generated;
+                        attempts+=ready.attempts;
+                        ++written;
+                        return credits.push(ready.slot);
+                    };
                     FastqBlock block;
                     while (!failed.load() && output.pop(block)) {
-                        if (!config.preserve_block_order) {
-                            out1.write(block.r1); if (paired) out2->write(block.r2);
-                            generated+=block.generated; attempts+=block.attempts; ++written;
-                            if (!credits.push(0)) return;
-                            continue;
+                        if (!config.preserve_block_order || block.block==written) {
+                            if(!emit(block)) return;
+                        } else {
+                            pending.emplace(block.block,block);
                         }
-                        pending.emplace(block.block,std::move(block));
-                        auto it=pending.find(written);
-                        while (it!=pending.end()) {
-                            out1.write(it->second.r1);
-                            if (paired) out2->write(it->second.r2);
-                            generated+=it->second.generated; attempts+=it->second.attempts;
-                            pending.erase(it); ++written;
-                            if (!credits.push(0)) return;
-                            it=pending.find(written);
+                        while(!pending.empty() && pending.begin()->first==written) {
+                            if(!emit(pending.begin()->second)) return;
+                            pending.erase(pending.begin());
                         }
                     }
                     if (!failed.load() && !pending.empty()) throw std::runtime_error("Missing FASTQ block");
@@ -412,10 +414,10 @@ public:
                     SegmentTask task;
                     while (!failed.load() && segments.pop(task)) {
                         for (Count first=0;first<task.count;) {
-                            int credit;
+                            std::size_t credit;
                             if (!credits.pop(credit)) return;
                             const Count n=std::min(static_cast<Count>(config.fragments_per_job),task.count-first);
-                            if (!work.push(ReadJob{task.context,submitted,first,n})) return;
+                            if (!work.push(ReadJob{task.context,submitted,first,n,credit})) return;
                             ++submitted; first+=n;
                         }
                         task.context.reset(); // release before blocking on segments.pop

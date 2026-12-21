@@ -793,3 +793,13 @@ width produced a repeatable end-to-end gain. Keep indexed quality as
 the default and use the phase 8 executable with indexed sampling as
 the next baseline. Relative to 2829.81 ms, reaching 1,000 Mbp/s on this
 workload would require saving 429.81 ms.
+
+## Phase 9 · FASTQ output
+
+### Reusable buffers
+
+Replace per-job string allocation with one lazily filled pair of buffers
+per in-flight credit. Write each complete record into a checked span.
+Worker and writer queues carry slot IDs. Inline execution uses slot zero
+and fused waves use distinct slots until their whole wave has drained.
+The ordered writer can send a ready block without inserting it into a map.
