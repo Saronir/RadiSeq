@@ -188,3 +188,52 @@ Use AVX2 by default when available. It had the higher end-to-end paired
 read median in the seven-round experiment. Keep AVX-512 available explicitly
 for evaluation, especially with longer sequences. Only the preference in
 auto selection changed after timing. Explicit kernels are unchanged.
+
+### 2026-12-20 · Phase 4 measurements and validation
+
+On the AMD EPYC 9V74 VM, GCC 14.2, -O3 native LTO, CPUs 0–7, 96 MiB
+segment budget and 4,096 fragments per job. All methods used the phase 3
+AVX2 quality sampler. The control was the original executable from 2b4e72c.
+The candidate used 251f628 with explicit method selection. The quick
+RadiSeq-Bench workload used a 30 Mb synthetic reference, 10× coverage,
+HiSeq2500 v150, 1,000,000 pairs of 150 bp per mate and plain FASTQ.
+Warmup seed 424242 was excluded. Seven shuffled passes used seeds
+424243–424249 with all three methods in each pass.
+
+| Reverse complement | Median Mbp/s | Range | vs scalar | Wall s | CPU s | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Phase 3 scalar | 116.74 | 113.02–123.99 | — | 2.570 | 7.55 | 188.47 |
+| AVX2 | 144.79 | 137.78–163.85 | +24.03% | 2.072 | 5.87 | 187.97 |
+| AVX-512BW | 133.64 | 121.62–157.97 | +14.48% | 2.245 | 6.14 | 189.48 |
+
+Both SIMD methods beat scalar in all seven matched passes. AVX2 beat
+AVX-512 in five. The SIMD ranges overlap. The automatic preference for
+AVX2 is provisional pending a comparable local run on the Ryzen 7 7700X.
+
+| Single-core transformation, Mbp/s | Phase 3 | AVX2 | AVX-512BW |
+|---|---:|---:|---:|
+| 150 bp, no counts | 143.49 | 12,305.35 | 12,940.65 |
+| 1,048,579 bp, known and GC counts | 136.50 | 14,766.64 | 30,426.11 |
+
+The isolated medians include repeated use of in-memory inputs, an output
+buffer and a small checksum. There is no FASTQ writer in this timing.
+AVX-512 was fastest here. That ranking did not hold for full WGS on the VM.
+
+- All 24 runs passed the audit and generated identical R1 and R2 hashes
+  within each seed. All 60 replay cases passed for single/bulk, paired and
+  unpaired, 1/4/8 CPUs, mixed orientations, artifacts, indels and compression.
+- All three explicit methods passed unit tests and integration checks for
+  simulation modes, mutation replay, release safety and INDUCE-seq.
+- Dedicated tests passed with AddressSanitizer and UndefinedBehaviorSanitizer.
+  LeakSanitizer could not run under the host tracer and was disabled for that
+  check. Separate builds with AVX-512 disabled and with scalar-only reverse
+  complementation selected AVX2 and scalar automatically, respectively.
+- Inspected the linked GCC code for the AVX2 kernels. No AVX-512 mask or
+  EVEX instructions remained after restricting the native translation unit.
+- A clean worktree ran phase4.sh in smoke mode after the auto preference
+  changed. The rebuilt phase 3 executable matched the timed control digest.
+  This check repeated the 60 replay cases and verified the new auto selection.
+  The explicit implementations did not change. Smoke timings are excluded.
+
+[Trial data](results/phase4-trials.csv) · [Summary](results/phase4-summary.csv) ·
+[Isolated timings](results/phase4-micro.csv) · [Metadata](results/phase4-experiment.json)

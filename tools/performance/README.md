@@ -143,3 +143,54 @@ The sampler choice is an environment variable, separate from the parameter file.
 
 To benchmark the selected method against the retained external tools,
 run fast_five.py with the same environment setting. The default is auto.
+
+## Phase 4 · SIMD reverse complement
+
+Run from the repository root on the 7700X with the existing RadiSeq-Bench
+v1.1 installation. This experiment launches only RadiSeq.
+
+```bash
+bash tools/performance/phase4.sh
+```
+
+This rebuilds the phase 3 executable at 2b4e72c and the current engine
+with identical native LTO flags. Keep the phase 3 Git history. The driver
+requires AVX2, AVX-512F, AVX-512BW and POPCNT for the three-way comparison.
+It fixes quality sampling at AVX2, compares both FASTQ digests for every
+seed and verifies selected methods in the manifests. The phase 3 control
+predates the reverse_complement manifest field.
+
+Defaults are the 120 Mb synthetic reference, 20×, PE150, plain FASTQ, 16
+logical CPUs, 96 MiB segment budget, one warmup and five timed passes per
+method. Allow about 100 GB of cumulative writes. Each trial is deleted after
+validation. The driver retains logs, hashes, metrics and per-cycle statistics
+under integration-results/reverse-<timestamp>. For the smaller VM experiment:
+
+```bash
+PROFILE=quick CPUS=8 REPEATS=7 bash tools/performance/phase4.sh integration-results/rc-quick
+```
+
+Set SUITE to override the RadiSeq-Bench directory or JOBS for compilation
+parallelism. Compare vs_base_pct in summary.csv to the phase 3 control.
+The step_pct column compares adjacent rows. The isolated micro.csv reports
+the public reverse-complement function on one CPU for 500,000 150-base
+reads and 32 long reference sequences per pass. Report these separately
+from full simulation throughput.
+
+### Selecting the reverse-complement implementation
+
+The environment variable RADISEQ_REVERSE_COMPLEMENT is read once per
+process. Its values are auto (default), scalar, avx2 and avx512. Auto tries
+AVX2, then AVX-512F/BW, then scalar. Unavailable explicit choices fail.
+Native builds still require a compatible CPU elsewhere in the program.
+To force one implementation for the five-tool benchmark, run for example
+
+```bash
+RADISEQ_REVERSE_COMPLEMENT=avx512 python3 tools/performance/fast_five.py --out integration-results/fast-five-rc512
+```
+
+The earlier phase3.sh experiment pins reverse complementation to scalar so
+its quality comparison remains isolated. Run make test-reverse-complement
+to test supported paths separately. Inputs shorter than one full vector use
+the scalar fallback. The hot read path omits counting. The reference path
+returns the original known-base count and GC fraction.
