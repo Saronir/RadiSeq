@@ -574,7 +574,7 @@ verifies it along with indexed quality, AVX2 reverse complement, AVX-512
 base calls, reference identity, counts and exact FASTQ hashes. Quality
 sampling remains fixed throughout this comparison.
 
-This performance branch provisionally defaults to `split` for plain paired
+Phase 10 defaults to `finish` for plain paired
 output with an explicit total thread budget of at least five. Other settings
 default to serial `buffer` scheduling. The pinned trial modes are explicit
 and independent of this choice. To force the split writer on an ordinary

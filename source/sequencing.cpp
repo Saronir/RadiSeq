@@ -41,10 +41,10 @@
 const char* radiseq::fastq_mode(NGSParameters& p) {
     const auto* value=std::getenv("RADISEQ_FASTQ_MODE");
     const auto budget=p.get_pipeline_config().total_thread_budget;
-    // Experimental branch default for the measured parallel plain-FASTQ path.
+    // The 7700X sweep favored serial writes followed by parallel closing.
     // Fused, gzip and legacy worker configurations retain serial scheduling.
     const bool parallel_plain=budget>=5 && !p.get_induce_config().compress_output;
-    const std::string_view mode=value ? value : (parallel_plain ? "split" : "buffer");
+    const std::string_view mode=value ? value : (parallel_plain ? "finish" : "buffer");
     if(mode!="buffer" && mode!="finish" && mode!="split")
         throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish or split");
     if(!p.get_paired_end_sequencing() || budget==1 || mode=="buffer") return "buffer";

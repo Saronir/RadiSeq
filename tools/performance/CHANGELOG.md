@@ -866,3 +866,22 @@ above. The normal quality sampler remains indexed.
   and 16, including gzip and single-end exceptions.
 
 [Raw trials](results/phase9-trials.csv) · [Summary](results/phase9-summary.csv)
+
+### Phase 9 · Ryzen 7 7700X, 16 logical CPUs
+
+User-reported standard run `phase9-20261220-213029`, 120 Mb at 20×, eight
+million PE150 pairs. Four balanced rounds after excluded warmups.
+[Trial rates](results/phase9-7700x-trials.csv) retain the displayed precision.
+
+| Mode | Median Mbp/s | Wall ms | CPU s | Peak RSS MiB | GB/s | Paired ms saved | Wins vs phase 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| phase8 | 829.28 | 2894.24 | 16.314 | 418.2 | 1.94 | — | — |
+| buffer | 873.69 | 2747.12 | 17.723 | 369.2 | 2.04 | 144.63 | 4/4 |
+| finish | 882.08 | 2720.86 | 17.834 | 369.4 | 2.06 | 173.37 | 3/4 |
+| split | 846.84 | 2836.69 | 18.447 | 369.3 | 1.98 | 75.48 | 2/4 |
+
+Finish beat split in three rounds and buffer in three. The median advantage
+over buffer was small and the fourth finish versus buffer difference was
+only 0.28 Mbp/s. Prefer finish for the plain paired path at explicit budgets
+of five or more while keeping split selectable. A 2,400 Mbp trial needs
+320.86 ms less wall time than the finish median to reach 1,000 Mbp/s.
