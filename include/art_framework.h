@@ -2,7 +2,7 @@
 #define ART_FRAMEWORK_H
 
 #include <map>
-#include "quality_distribution.h"
+#include "quality_sampler.h"
 #include <string>
 #include <vector>
 #include "segment_context.h"
@@ -11,7 +11,7 @@
 // workers only read that state and mutate their own per-thread read buffers.
 class ART {
     static std::vector<double> read_pair_orientation_dist, read_artifacts_rate_dist;
-    static QualityProfile read1_quality_distribution_vec, read2_quality_distribution_vec;
+    static radiseq::quality::Sampler quality_r1, quality_r2;
     static double baseCall_error_probability[80];
     static int read_length, GC_binSize;
     static long sample_gc_start(const radiseq::SegmentContext&, long last_start, int threadID);

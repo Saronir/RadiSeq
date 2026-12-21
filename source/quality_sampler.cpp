@@ -1,0 +1,131 @@
+#include "quality_sampler.h"
+#include "random_generator.h"
+#include <algorithm>
+#include <cstdlib>
+#include <stdexcept>
+#include <string_view>
+
+namespace radiseq::quality {
+bool have_avx2() {
+#ifdef RADISEQ_AVX2_TARGET
+    return __builtin_cpu_supports("avx2");
+#else
+    return false;
+#endif
+}
+
+Method selected_method() {
+    const char* value = std::getenv("RADISEQ_QUALITY_SAMPLER");
+    const std::string_view name = value ? value : "auto";
+    if (name == "auto") return have_avx2() ? Method::avx2 : Method::binary;
+    if (name == "binary") return Method::binary;
+    if (name == "alias") return Method::alias;
+    if (name == "avx2" && have_avx2()) return Method::avx2;
+    if (name == "avx2") throw std::runtime_error("AVX2 quality sampling unavailable on this CPU or build");
+    throw std::runtime_error("RADISEQ_QUALITY_SAMPLER must be auto, binary, avx2 or alias");
+}
+
+const char* method_name(Method m) {
+    switch (m) {
+        case Method::avx2: return "avx2";
+        case Method::alias: return "alias";
+        default: return "binary";
+    }
+}
+
+AliasRow::AliasRow(const QualityCdf& row) {
+    // Collapse repeated scores before padding. At most 80 distinct scores
+    // need at most 128 columns. Every power of two up to 128 divides 10^7.
+    static_assert(outcomes % 128 == 0);
+    std::array<unsigned,80> mass{};
+    unsigned previous = 1;
+    for (const auto& [key, score] : row) {
+        if (key < previous || key > outcomes + 1)
+            throw std::runtime_error("Invalid cumulative quality threshold");
+        mass.at(score) += key - previous;
+        previous = key;
+    }
+    if (previous != outcomes + 1) throw std::runtime_error("Incomplete alias distribution");
+    const auto count = std::count_if(mass.begin(), mass.end(), [](unsigned n){return n != 0;});
+    while ((1 << shift) < count) ++shift;
+    const unsigned size = 1u << shift;
+    const unsigned capacity = outcomes / size;
+    columns.resize(size);
+    unsigned j = 0;
+    for (unsigned short q = 0; q < mass.size(); ++q)
+        if (mass[q]) columns[j++] = {mass[q], q, q};
+    std::vector<unsigned> small, large;
+    for (unsigned i = 0; i < size; ++i)
+        (columns[i].cutoff < capacity ? small : large).push_back(i);
+    while (!small.empty()) {
+        const unsigned a = small.back();
+        small.pop_back();
+        const unsigned b = large.back();
+        large.pop_back();
+        columns[a].alternate = columns[b].primary;
+        columns[b].cutoff -= capacity - columns[a].cutoff;
+        (columns[b].cutoff < capacity ? small : large).push_back(b);
+    }
+    // The remaining columns have exactly capacity tickets by mass conservation.
+}
+
+#ifdef RADISEQ_AVX2_TARGET
+ThresholdBlock::ThresholdBlock(const QualityCdf& row, std::size_t start) {
+    for (unsigned lane = 0; lane < 8; ++lane) {
+        const auto& entry = row[std::min(start+lane,row.size()-1)];
+        keys[lane] = static_cast<int>(entry.first);
+        scores[lane] = entry.second;
+    }
+}
+#endif
+
+Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
+    if (method == Method::avx2 && !have_avx2()) throw std::runtime_error("AVX2 unavailable");
+    for (const auto& row : profile) {
+        if (row.empty() || row.back().first != outcomes + 1)
+            throw std::runtime_error("Incomplete quality CDF");
+        if (method == Method::alias) aliases.emplace_back(row);
+#ifdef RADISEQ_AVX2_TARGET
+        if (method == Method::avx2) {
+            offsets.push_back(blocks.size());
+            for (std::size_t i = 0; i < row.size(); i += 8) {
+                blocks.emplace_back(row, i);
+            }
+        }
+#endif
+    }
+    if (method == Method::binary) cdf = std::move(profile);
+}
+
+#ifdef RADISEQ_AVX2_TARGET
+// Dispatch once per read, including in portable builds without global -mavx2.
+RADISEQ_AVX2_TARGET void Sampler::fill_avx2(std::vector<short>& quality, int length, int thread) const {
+    for (int i = 0; i < length; ++i) {
+        const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));
+        quality.push_back(ThresholdBlock::sample(blocks.data()+offsets[i], draw));
+    }
+}
+#endif
+
+void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
+    quality.clear();
+    quality.reserve(length);
+#ifdef RADISEQ_AVX2_TARGET
+    if (method_ == Method::avx2) return fill_avx2(quality, length, thread);
+#endif
+    if (method_ == Method::alias) {
+        for (int i = 0; i < length; ++i) {
+            const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));
+            quality.push_back(aliases[i].sample(draw));
+        }
+        return;
+    }
+    for (int i = 0; i < length; ++i) {
+        const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));
+        const auto& cycle = cdf[i];
+        const auto it = std::lower_bound(cycle.begin(),cycle.end(),draw,
+            [](const auto& entry,unsigned key){ return entry.first < key; });
+        quality.push_back(it->second);
+    }
+}
+} // namespace radiseq::quality

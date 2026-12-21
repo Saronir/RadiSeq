@@ -11,7 +11,7 @@
 #include <stdexcept>
 
 std::vector<double> ART::read_pair_orientation_dist, ART::read_artifacts_rate_dist;
-QualityProfile ART::read1_quality_distribution_vec, ART::read2_quality_distribution_vec;
+radiseq::quality::Sampler ART::quality_r1, ART::quality_r2;
 double ART::baseCall_error_probability[80];
 int ART::read_length = 0, ART::GC_binSize = 10000;
 namespace {
@@ -43,17 +43,18 @@ void ART::initiate_read_generation(int length, int bin, double non_fr, double ar
 }
 
 void ART::set_read_quality_distribution(const std::string& r1, const std::string& r2) {
-    auto load = [](const std::string& path, auto& profile) {
-        profile.clear();
+    const auto method = radiseq::quality::selected_method();
+    auto load = [method](const std::string& path) {
+        QualityProfile profile;
         std::ifstream in(path);
         if (!in) throw std::runtime_error("Cannot open quality profile: " + path);
         make_quality_distribution(in, profile);
         if (profile.size() < static_cast<std::size_t>(read_length))
             throw std::runtime_error("Quality profile is shorter than requested read length: " + path);
+        return radiseq::quality::Sampler(std::move(profile), method);
     };
-    load(r1, read1_quality_distribution_vec);
-    read2_quality_distribution_vec.clear();
-    if (!r2.empty()) load(r2, read2_quality_distribution_vec);
+    quality_r1 = load(r1);
+    quality_r2 = r2.empty() ? radiseq::quality::Sampler{} : load(r2);
 }
 
 void ART::set_read_error_rates(double ins, double del) {
@@ -232,15 +233,7 @@ bool ART::generate_paired_reads_with_indel(const radiseq::SegmentContext& s, ART
 }
 
 void ART::get_read_quality(std::vector<short>& quality, int mate, int thread) {
-    const auto& profile = mate == 1 ? read1_quality_distribution_vec : read2_quality_distribution_vec;
-    quality.clear(); quality.reserve(read_length);
-    for (int i = 0; i < read_length; ++i) {
-        const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));
-        const auto& cycle=profile[i];
-        const auto it=std::lower_bound(cycle.begin(),cycle.end(),draw,
-            [](const auto& entry,unsigned key){ return entry.first<key; });
-        quality.push_back(it->second);
-    }
+    (mate == 1 ? quality_r1 : quality_r2).fill(quality, read_length, thread);
 }
 
 void ART::add_baseCall_error(std::vector<short>& quality, int thread) {

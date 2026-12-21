@@ -83,3 +83,17 @@ The 120 Mb, 20× desktop workload is a separate experiment.
 
 [Raw trial metrics and digests](results/epyc-quick.csv) ·
 [Build hashes and schedule](results/epyc-quick.json)
+
+## Phase 3 · Alternative empirical quality samplers
+
+- Keep the phase 2 integer CDF as the source of truth. Select binary search,
+  AVX2 threshold comparison or integer Walker alias once per profile. Record
+  the resolved sampler in simulation_manifest.json.
+- AVX2 compares eight signed 32-bit thresholds at a time. Keys fit in 24 bits.
+  Take the first matching lane and continue across blocks for wider profiles.
+  Auto selection falls back to binary search without CPU and compiler support.
+- Walker alias collapses repeated scores and pads to a power of two up to 128.
+  The 10,000,000 possible inputs divide evenly. Low bits select the column
+  and remaining bits select its ticket. Both optimized paths use the original
+  uniform integer draw. Walker remaps draws, so later error decisions and
+  fragment streams can change. It remains opt-in.

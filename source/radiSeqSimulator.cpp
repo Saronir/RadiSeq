@@ -24,6 +24,7 @@
 #include "fastafile_handler.h"
 #include "mutationfile_handler.h"
 #include "sequencing.h"
+#include "quality_sampler.h"
 #include "summary_report.h"
 #include "run_integrity.h"
 #include <sys/resource.h>
@@ -103,6 +104,7 @@ int main(int argc, char* argv[]) try {
     if(parameters.get_adjust_damages_with_actual_dose())for(const auto& path:*parameters.get_actual_dosefile_path())input("actual_dose",path);
     if(replay)input("mutation_replay",*parameters.get_input_mutations_path());
     if(!parameters.get_induce_config().enabled||parameters.get_induce_config().generate_reads){
+        manifest["quality_sampler"]=radiseq::quality::method_name(radiseq::quality::selected_method());
         input("read1_quality",*parameters.get_r1_quality_profile());
         if(parameters.get_paired_end_sequencing())input("read2_quality",*parameters.get_r2_quality_profile());
     }
