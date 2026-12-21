@@ -337,3 +337,9 @@ words/s. The scalar, bulk, AVX2 and AVX-512 error loops reached 210.49,
 - Cache byte classification and case conversion for the C locale. Fold
   uppercasing into mapped FASTA extraction when building genome templates.
   Other callers retain case. Preserve validation, hashing and record order.
+
+### 6b · Direct quality draws
+
+- Select the bulk engine once per AVX2 quality vector. Size the output once
+  and sample directly into it. Keep the same standard-library distribution,
+  inclusive ticket range, rejection draws and threshold comparison.

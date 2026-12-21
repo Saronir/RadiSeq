@@ -100,6 +100,17 @@ Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
 #ifdef RADISEQ_AVX2_TARGET
 // Dispatch once per read, including in portable builds without global -mavx2.
 RADISEQ_AVX2_TARGET void Sampler::fill_avx2(std::vector<short>& quality, int length, int thread) const {
+    // Resolve the engine once per read. Retain the standard distribution
+    // so the exact rejection draws and the next engine word stay unchanged.
+    if (auto* gen=rng::local_mt[thread].batch()) {
+        std::uniform_int_distribution<int> distribution(2, outcomes+1);
+        quality.resize(length);
+        for (int i=0; i<length; ++i) {
+            const unsigned draw=distribution(*gen);
+            quality[i]=ThresholdBlock::sample(blocks.data()+offsets[i], draw);
+        }
+        return;
+    }
     for (int i = 0; i < length; ++i) {
         const auto draw = static_cast<unsigned>(rng::rand_int(2,10000001,thread));
         quality.push_back(ThresholdBlock::sample(blocks.data()+offsets[i], draw));
