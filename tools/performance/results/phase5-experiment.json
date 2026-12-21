@@ -1,0 +1,207 @@
+{
+  "options": {
+    "profile": "quick",
+    "memory": 96,
+    "seed": 424242,
+    "timeout": 3600,
+    "keep": true,
+    "repeats": 7,
+    "warmups": 1
+  },
+  "cpu_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "pairs": 1000000,
+  "builds": {
+    "phase4": {
+      "version": "phase4",
+      "sha256": "9ae7ba1298683556969d661129f9eee3d7aaec3267bdc492ff191033877c6f89",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "bulk": {
+      "version": "bulk",
+      "sha256": "797f9053b0ed2de060b169f0523d26b258bd396793a471cb1b7083fe5c957cfe",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "avx2": {
+      "version": "avx2",
+      "sha256": "797f9053b0ed2de060b169f0523d26b258bd396793a471cb1b7083fe5c957cfe",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    },
+    "avx512": {
+      "version": "avx512",
+      "sha256": "797f9053b0ed2de060b169f0523d26b258bd396793a471cb1b7083fe5c957cfe",
+      "files": {
+        "NGSDefaultParameters.txt": "39907acdbe02fbb5ad4f111641a8685e27f405bd521488910770f1654f9d6090",
+        "HiSeq2500_v150_R1.txt": "7067cb3aeda881b96572308f3db358870614d57bd2717ddfe301bdc5abba5db5",
+        "HiSeq2500_v150_R2.txt": "89abd7e6695a46da14489486a836fdf0fc89ae69f04fe774a1781f407fa72306"
+      }
+    }
+  },
+  "reference_sha256": "a6d5f47158e06a993634f05770539d76bbd5815505e765936fffb711273df95d",
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "quality_sampler": "avx2",
+  "reverse_complement": "avx2",
+  "phase4_baseline": "26eae2938217da80de65be91fc1f472fffd5c6d3",
+  "schedule": [
+    [
+      "avx2",
+      0
+    ],
+    [
+      "phase4",
+      0
+    ],
+    [
+      "bulk",
+      0
+    ],
+    [
+      "avx512",
+      0
+    ],
+    [
+      "avx2",
+      1
+    ],
+    [
+      "phase4",
+      1
+    ],
+    [
+      "avx512",
+      1
+    ],
+    [
+      "bulk",
+      1
+    ],
+    [
+      "bulk",
+      2
+    ],
+    [
+      "avx512",
+      2
+    ],
+    [
+      "avx2",
+      2
+    ],
+    [
+      "phase4",
+      2
+    ],
+    [
+      "avx2",
+      3
+    ],
+    [
+      "avx512",
+      3
+    ],
+    [
+      "phase4",
+      3
+    ],
+    [
+      "bulk",
+      3
+    ],
+    [
+      "avx2",
+      4
+    ],
+    [
+      "bulk",
+      4
+    ],
+    [
+      "avx512",
+      4
+    ],
+    [
+      "phase4",
+      4
+    ],
+    [
+      "phase4",
+      5
+    ],
+    [
+      "avx2",
+      5
+    ],
+    [
+      "avx512",
+      5
+    ],
+    [
+      "bulk",
+      5
+    ],
+    [
+      "avx2",
+      6
+    ],
+    [
+      "phase4",
+      6
+    ],
+    [
+      "avx512",
+      6
+    ],
+    [
+      "bulk",
+      6
+    ],
+    [
+      "bulk",
+      7
+    ],
+    [
+      "avx2",
+      7
+    ],
+    [
+      "phase4",
+      7
+    ],
+    [
+      "avx512",
+      7
+    ]
+  ],
+  "cpus": 8,
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "flags": "-O3 -std=c++17 -pthread -march=native -ffp-contract=off -flto=auto",
+  "order_seed": 83,
+  "suite_files": {
+    "bench.py": "46aa5a14c2d8647f45ba59fa29ffd63bdc0969d3ebf4e9b140826099ff8281a6",
+    "adapters.py": "49fc563cb3703044ef611c8e43895adf2525fc9ab74aed215eff847443eeb2ed",
+    "audit.cpp": "79503417b29a7302d6588d81d8cd9cc979a59c18abbd9580767bf8502ff492dc"
+  },
+  "phase5_engine": "d32306a2ce04c993e6b0805214d08397f9cbeacf"
+}

@@ -194,3 +194,72 @@ its quality comparison remains isolated. Run make test-reverse-complement
 to test supported paths separately. Inputs shorter than one full vector use
 the scalar fallback. The hot read path omits counting. The reference path
 returns the original known-base count and GC fraction.
+
+## Phase 5 · Bulk RNG and SIMD base-call errors
+
+Run from the checkout on the 7700X. This comparison runs RadiSeq only,
+using the existing RadiSeq-Bench v1.1 installation and phase 4 commit
+26eae29. Keep that commit available to git archive.
+
+```bash
+bash tools/performance/phase5.sh
+```
+
+The script builds both engines using the same native LTO flags. It checks
+MT19937 word order and error decisions, runs 72 replay cases and measures
+four configurations on the same deterministic PE150 workload. Quality
+sampling and reverse complementation are both fixed to AVX2. Each pass
+has one seed shared by all four methods in randomized order. Each run must
+match its peers' R1 and R2 hashes and pass the usual FASTQ audits. The
+default is one warmup and five timed runs per configuration, 16 logical
+CPUs, 96 MiB segment budget, 120 Mb at 20× and uncompressed FASTQ.
+Allow about 135 GB of cumulative writes, with one trial retained at a time.
+
+For the smaller experiment reported in the change log, use
+
+```bash
+CPUS=8 PROFILE=quick REPEATS=7 bash tools/performance/phase5.sh integration-results/base-call-quick
+```
+
+The default results directory is integration-results/base-call-<timestamp>.
+Use vs_base_pct in summary.csv for changes relative to phase 4. Compare
+the vector medians directly with bulk to isolate error screening. The
+step_pct column compares adjacent rows. The micro.csv file reports raw
+generator words and simulated base calls in millions per second on one CPU.
+These are separate from whole-program throughput. Set SUITE and JOBS to
+override the suite location or number of build jobs.
+
+### Choosing a path
+
+Set RADISEQ_BASE_CALL before launching RadiSeq. The manifest records
+base_call_method. This option applies to WGS jobs and INDUCE-seq cells.
+
+| Value | Generator for read jobs | Error decisions |
+|---|---|---|
+| scalar | std::mt19937 | Original scalar loop |
+| bulk | Block MT19937 | Scalar |
+| avx2 | Block MT19937 | Screen 8 bases at a time |
+| avx512 | Block MT19937 | Screen 16 bases at a time |
+| auto (default) | Block MT19937 | AVX2 where supported, otherwise scalar |
+
+The old phase 4 executable is the benchmark control. The scalar option in
+the new executable is also included in replay tests. The SIMD paths need
+buffered words for non-consuming lookahead. Neither changes the RNG family,
+base quality law, N handling or substitution rejection rule. All three
+new paths use the same sequence of 32-bit words. Mutation generation and
+allocation continue to use standard engines.
+
+The three optimized paths can be selected independently of the quality and
+reverse-complement options. For example, to compare the AVX-512 error
+path against the retained simulators, run
+
+```bash
+RADISEQ_BASE_CALL=avx512 python3 tools/performance/fast_five.py --out integration-results/fast-five-errors512
+```
+
+A runtime probe checks the standard library's two-word, low-first mapping
+for uniform doubles. If the mapping or CPU is unsupported, auto uses bulk
+with the standard scalar distribution. Explicit unavailable paths fail.
+The full four-way experiment requires all paths. Use make test-base-call
+for the subset available on a different host. Use portable builds when
+moving executables to CPUs with different instruction sets.

@@ -263,3 +263,56 @@ sequences with counts reached 237.77, 26288.00 and 49570.29 Mbp/s.
   every MT position and comparison of the next raw words after each read.
 - Add phase5.sh for automatic pinned builds, matched replay, end-to-end
   simulation and isolated timing of MT words and the error loop.
+
+### Phase 5 measurements · 2026-12-20
+
+AMD EPYC 9V74 VM, eight logical CPUs, GCC 14.2, native LTO. RadiSeq-Bench
+quick profile with a 30 Mb synthetic reference, 10×, 1,000,000 pairs of
+150 bp reads, HiSeq2500_v150, plain FASTQ and 96 MiB segment budget.
+Each configuration ran once for warmup, then seven times with matched seeds
+and shuffled order. The timer includes FASTQ output. Audits and hashing
+ran outside the timer. All percentages compare medians.
+
+| Configuration | Mbp/s | Min–max | vs phase 4 | vs bulk | Wall s | CPU s | Median peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Phase 4 (26eae29) | 147.88 | 135.55–162.99 | — | — | 2.029 | 5.835 | 188.1 |
+| Bulk, scalar errors | 152.50 | 126.51–174.75 | +3.13% | — | 1.967 | 5.140 | 187.6 |
+| Bulk + AVX2 | 165.34 | 147.40–186.02 | +11.81% | +8.42% | 1.814 | 4.614 | 188.3 |
+| Bulk + AVX-512 | 154.85 | 135.84–173.38 | +4.71% | +1.54% | 1.937 | 4.631 | 187.7 |
+
+Bulk beat the control in 5 of 7 matched rounds. AVX2 won 6 of 7 against
+phase 4, 5 of 7 against bulk and 6 of 7 against AVX-512. AVX-512 beat
+bulk in 3 of 7 rounds. The ranges overlap and VM timing varied widely.
+Auto prefers AVX2 where supported and otherwise uses bulk with scalar
+errors. Verify the ranking on the 7700X using the standard profile.
+
+| Single-core workload | Standard scalar | Bulk scalar | Bulk + AVX2 | Bulk + AVX-512 |
+|---|---:|---:|---:|---:|
+| MT19937 million 32-bit words/s | 433.20 | 1,284.43 | — | — |
+| Base-call loop, Mbp/s | 190.14 | 433.07 | 916.50 | 932.15 |
+
+Each microbenchmark used one warmup and seven timed repetitions per
+method. The word test sums 33,554,432 draws. The error test processes
+200,000 in-memory reads of length 150 with fixed Q16, Q28 and Q37 positions.
+It includes sequence reset and a checksum, and excludes quality sampling
+and FASTQ output. AVX-512 led this isolated loop. AVX2 led full simulation.
+
+### Phase 5 validation
+
+- Matched 4,194,304 MT19937 words across 128 seeds. Bulk, AVX2 and AVX-512
+  each passed 6,912 sequence, quality and stream-position cases plus
+  strict-boundary tests. Isolated checksums matched within each workload.
+- All 72 simulations in replay matched the phase 4 outputs. All 32 quick
+  runs passed the audit with one million pairs each and identical SHA-256
+  hashes for both mates within each seed, including warmups.
+- Portable and native LTO unit tests passed. Scalar, bulk, AVX2 and AVX-512
+  passed simulation modes, mutation replay, release safety and INDUCE-seq
+  integration tests. Auto selected AVX2 with AVX-512 disabled and bulk with
+  both explicit SIMD paths disabled.
+- The base-call tests passed AddressSanitizer and UndefinedBehaviorSanitizer.
+  Leak detection was disabled because the host tracer prevents LeakSanitizer.
+- A clean worktree reproduced both executable hashes and passed phase5.sh
+  with the smoke profile. Smoke results are excluded from the tables.
+
+[Trial data](results/phase5-trials.csv) · [Summary](results/phase5-summary.csv) ·
+[Isolated timings](results/phase5-micro.csv) · [Metadata](results/phase5-experiment.json)
