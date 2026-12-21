@@ -951,3 +951,51 @@ Read timing.csv and each trial's windows.csv in the new Phase 13 directory.
 - Linux references for [device statistics](https://docs.kernel.org/admin-guide/iostats.html),
   [sector units](https://docs.kernel.org/block/stat.html) and
   [space reservation](https://man7.org/linux/man-pages/man2/fallocate.2.html).
+
+## Phase 14 · Compare process exit and FASTQ synchronization
+
+From the repository root, run
+
+```bash
+python3 tools/performance/phase14.py --p12 integration-results/phase12-20261220-231450
+```
+
+Omit `--p12` for the most recent Phase 12 directory. The script expects
+the original CPU allocation and an installed RadiSeq-Bench v1.1 in
+`~/Downloads/RadiSeq-Bench`. Use `--suite` to specify a different installation.
+It builds the uninstrumented Phase 12 control at 7ec6201 with GCC native
+LTO and the `finish` writer. It reuses the installed NGSNGS executable,
+the two original empirical models and the saved Phase 12 inputs.
+
+By default two matched seeds run in opposite orders with no warmup.
+At 80× this writes about 92 GB total. Allow 30 GB free for one trial.
+Use `--rounds 1` for a single pair of runs or `--rounds 4` for all four
+saved timed seeds, about 46 GB or 184 GB respectively. Only these two tools
+run. The script copies the reference, index and fragment weights to a fresh
+results directory and removes each temporary payload after checking it.
+
+Each process gives both measurements. Read `trials.csv` and `summary.csv`
+in the printed directory. Both rates use observed PE150 bases in millions.
+
+| Column | What it measures |
+|---|---|
+| wall_s, mbps | Suite timer through process exit, directly comparable in definition to the earlier five-tool runs |
+| synced_s, synced_mbps | Elapsed time through a successful [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html) of R1, R2 and their containing directory, in that order |
+| added_s | Difference between the clocks, including log handling, locating and reopening the files, synchronization and closing descriptors |
+| r1_sync_s, r2_sync_s, dir_sync_s | Individual post-exit fsync calls in each trial |
+| cpu_s, mean_cores, maxrss_mib | Simulator resource use through exit |
+
+The second clock starts just outside the suite timer. It measures the
+cost of a common output check. Both tools retain their internal writes
+and close behavior. Reopening files cannot prove how a tool handled an
+earlier write failure or establish equivalent crash recovery. No system-wide
+flush or cache drop is issued. The first NGSNGS process log records the
+linked HTSlib version.
+
+The full FASTQ audit, sampled pair orientation and SHA-256 checks run
+after both clocks stop. Exact pair counts and matching mate IDs are required
+for each tool. RadiSeq must reproduce both saved Phase 12 digests and the
+requested manifest settings. NGSNGS digests describe its own outputs.
+The two simulators use different models and emit different byte counts.
+Report both endpoints and use the paired times to assess sensitivity to the
+timing rule. A few diagnostic runs cannot establish a speed record.

@@ -1161,5 +1161,61 @@ Medians are computed independently. The fd path finished sooner than
 finish for each seed. Reservation cost 47, 244 and 358 ms end to end
 relative to fd. Almost the entire output appeared in device counters
 after the pipeline on this small workload, unlike the sustained Ryzen
-workload where the writer spent substantial time off CPU. The 120 Mb
-80× Phase 13 result on the 7700X remains pending.
+workload where the writer spent substantial time off CPU.
+
+### Ryzen 7 7700X · Sustained 80× screen
+
+[Reported measurements](results/phase13-7700x-timing.csv) from
+phase13-20261220-235631-493245, using phase12-20261220-231450 on ext4.
+Each arm ran once with 16 logical CPUs. Both mates matched the saved
+digests in all three runs. The table follows execution order.
+
+| Mode | Mbp/s | Wall s | Pipeline s | Close s | Commit s | Pipeline end through commit s |
+|---|---:|---:|---:|---:|---:|---:|
+| finish | 759.73 | 12.636 | 10.230 | 2.144 | 0.037 | 2.186 |
+| fd | 646.35 | 14.853 | 12.268 | 0.0002 | 2.324 | 2.329 |
+| reserve | 704.33 | 13.630 | 11.187 | <0.0001 | 2.180 | 2.185 |
+
+The two finish closes overlap. With fd the two FASTQ sync calls in
+commit took 2.271 s combined. Reserving space saved 1.223 s relative
+to fd but still took 0.994 s longer than finish. Keep finish as the
+control. A single pass in fixed order cannot establish relative speed.
+
+The last-quarter logical and device rates agreed within 1% in every arm.
+Device counters advanced by 3.56–3.76 GB between pipeline completion
+and commit, including any unrelated traffic. This supports the writeback
+explanation. For this output size, 800 Mbp/s requires writing about
+22.50 GB in 12.00 s, an end-to-end average of 1.875 GB/s. The finish
+trial missed by 0.636 s.
+
+## Phase 14 · Timing through exit and through a common FASTQ sync
+
+Added a matched two-tool diagnostic. It leaves the simulator and the
+external suite unchanged. Each launch supplies two timings. The original
+clock ends at process exit. The second ends after syncing both FASTQs and
+their containing directory. The paired audit and file digests follow both
+measurements. See the [runner instructions](README.md#phase-14--compare-process-exit-and-fastq-synchronization).
+
+### Local workflow check
+
+Linux ext4, AMD EPYC 9V74 virtual machine, eight logical CPUs. The quick
+workload used a 30 Mb synthetic reference at 10× and one million PE150
+pairs per process. The control binary reproduced the saved Phase 12 binary
+digest. The local NGSNGS build used 3818c48f, HTSlib 1.22.1 with zlib and
+htscodecs de42211c. Results are independent medians, with no warmup.
+
+| Run | Tool | Exit Mbp/s | Synced Mbp/s | Extra ms | Wins at exit | Wins after sync |
+|---|---|---:|---:|---:|---:|---:|
+| [Four rounds](results/phase14-quick-trials.csv) | RadiSeq | 202.29 | 202.05 | 1.76 | 0/4 | 3/4 |
+| Four rounds | NGSNGS | 225.02 | 193.25 | 219.23 | 4/4 | 1/4 |
+| [Two-round repeat](results/phase14-quick-repeat-trials.csv) | RadiSeq | 183.05 | 182.84 | 2.06 | 1/2 | 1/2 |
+| Two-round repeat | NGSNGS | 216.74 | 186.05 | 228.53 | 1/2 | 1/2 |
+
+The repeat used the first two seeds again. Across both checks the extra
+time ranged from 1.5 to 3.1 ms for RadiSeq and 216 to 236 ms for NGSNGS.
+The timing rule affected the comparison. Which tool finished first varied
+between runs. These timings cannot be extrapolated to the 7700X at 80×.
+Both smoke checks and all 12 quick processes passed the FASTQ audit.
+Every RadiSeq mate digest matched Phase 12. Tests cover timing boundaries,
+missing and invalid mates, sync failures, replay mismatches and paired
+summary accounting.
