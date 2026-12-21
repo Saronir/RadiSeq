@@ -714,3 +714,12 @@ The final build gained 17.85% in median throughput and cleared 800 Mbp/s
 in three of five rounds. At this workload 1,000 Mbp/s requires another
 580.36 ms off the median. Even eliminating the entire measured startup
 would leave substantial time to save during sequencing and output.
+
+## Phase 8 · SIMD indexed quality sampling
+
+Add explicit `simd256` and `simd512` samplers. They process 8 or 16 consecutive
+cycles with packed indexed CDF entries. Each group peeks at the existing
+bulk MT19937 stream. A rejection or refill boundary replays that group in
+order. Dense buckets use the original CDF and tails use indexed draws.
+The legacy `avx2` threshold search and the automatic indexed default remain
+available. Explicit unsupported SIMD requests fail before simulation.

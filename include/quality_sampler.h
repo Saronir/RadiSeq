@@ -11,10 +11,12 @@
 #include <immintrin.h>
 #endif
 
+namespace rng { class BulkMT; }
 namespace radiseq::quality {
 // The legacy uniform distribution is inclusive on [2,10000001].
 inline constexpr unsigned outcomes = 10000000;
-enum class Method { binary, avx2, alias, indexed };
+enum class Method { binary, avx2, alias, indexed, simd256, simd512 };
+bool available(Method);
 Method selected_method();
 const char* method_name(Method);
 bool have_avx2();
@@ -81,6 +83,15 @@ class Sampler {
     QualityProfile cdf;
     std::vector<AliasRow> aliases;
     std::vector<IndexedRow> index;
+    // One flat array of actual int objects for cross-cycle gathers.
+    std::vector<int> packed;
+    void scalar_group(short*,int,int,rng::BulkMT&) const;
+#if defined(RADISEQ_AVX2_TARGET) && !defined(RADISEQ_DISABLE_SIMD)
+    __attribute__((target("avx2,no-avx512f")))
+    void fill256(short*,int,rng::BulkMT&) const;
+    __attribute__((target("avx512f,avx512bw")))
+    void fill512(short*,int,rng::BulkMT&) const;
+#endif
 #ifdef RADISEQ_AVX2_TARGET
     std::vector<ThresholdBlock> blocks;
     std::vector<std::size_t> offsets;

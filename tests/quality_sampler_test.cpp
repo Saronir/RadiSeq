@@ -67,6 +67,80 @@ static void check_row(const QualityCdf& row) {
     require(expected==observed, "alias mass mismatch");
 }
 
+// Compare complete score vectors and the following word to an independent
+// standard engine. Include every short tail and calls crossing MT refills.
+static void check_simd(const QualityProfile& profile) {
+    for(auto method : {Method::simd256,Method::simd512}){
+        if(!available(method)) continue;
+        const Sampler sampler(profile,method);
+        for(bool bulk : {false,true}){
+            std::seed_seq seed{25,91,88,31};
+            std::mt19937 oracle(seed);
+            rng::local_mt[0].seed_read(seed,bulk);
+            std::uniform_int_distribution<int> draw(2,outcomes+1);
+            std::vector<short> q;
+            for(std::size_t rep=0;rep<400;++rep){
+                const auto length=rep<=profile.size() ? rep : profile.size();
+                sampler.fill(q,static_cast<int>(length),0);
+                require(q.size()==length,"wrong SIMD quality length");
+                for(std::size_t i=0;i<length;++i){
+                    const auto x=static_cast<unsigned>(draw(oracle));
+                    const auto hit=std::lower_bound(profile[i].begin(),profile[i].end(),x,
+                        [](const auto& e,unsigned t){return e.first<t;});
+                    require(q[i]==hit->second,"SIMD quality differs from standard CDF");
+                }
+                require(rng::local_mt[0]()==oracle(),"SIMD quality stream drifted");
+            }
+        }
+    }
+}
+
+static void stress_simd() {
+    // Force a full CDF lookup on nearly every lane of every bucket.
+    QualityCdf row;
+    for(unsigned i=2;i<=outcomes+1;i+=8192) row.emplace_back(i,row.size()%80);
+    row.emplace_back(outcomes+1,79);
+    QualityProfile dense(33,row);
+    check_simd(dense);
+    for(auto method : {Method::simd256,Method::simd512}){
+        if(!available(method)){
+            bool rejected=false;
+            try { Sampler sampler(dense,method); } catch(const std::runtime_error&) { rejected=true; }
+            require(rejected,"unavailable quality method accepted");
+            continue;
+        }
+        const unsigned lanes=method==Method::simd256 ? 8 : 16;
+        const Sampler sampler(dense,method);
+        std::seed_seq seed{92,17,3};
+        std::mt19937 oracle(seed);
+        rng::local_mt[0].seed_read(seed,true);
+        std::uniform_int_distribution<int> dist(2,outcomes+1);
+        std::vector<short> q;
+        unsigned covered=0;
+        for(unsigned rep=0;rep<20000 && covered!=(1u<<lanes)-1;++rep){
+            auto* gen=rng::local_mt[0].batch();
+            if(const auto* w=gen->peek(lanes)){
+                for(unsigned i=0;i<lanes;++i){
+                    if(std::uint32_t(w[i]*outcomes)<(std::uint64_t{1}<<32)%outcomes){
+                        covered|=1u<<i;
+                        break;
+                    }
+                }
+            }
+            sampler.fill(q,lanes,0);
+            for(unsigned i=0;i<lanes;++i){
+                const auto ticket=static_cast<unsigned>(dist(oracle));
+                const auto hit=std::lower_bound(row.begin(),row.end(),ticket,
+                    [](const auto& e,unsigned x){return e.first<x;});
+                require(q[i]==hit->second,"SIMD rejection changed score");
+            }
+            require(rng::local_mt[0]()==oracle(),"SIMD rejection changed consumption");
+        }
+        require(covered==(1u<<lanes)-1,"missing SIMD rejection lane");
+        std::cout<<"PASS "<<method_name(method)<<" dense buckets and rejection in all "<<lanes<<" lanes\n";
+    }
+}
+
 static void check_profile(const QualityProfile& profile) {
     require(!profile.empty(), "empty test profile");
     for (const auto& row : profile) check_row(row);
@@ -76,6 +150,8 @@ static void check_profile(const QualityProfile& profile) {
     std::vector<short> a,b,c,d;
     std::vector<AliasRow> tables;
     for (const auto& row : profile) tables.emplace_back(row);
+    rng::local_mt.resize(1);
+    check_simd(profile);
     rng::local_mt.assign(5,std::mt19937(87126));
     for (int rep=0; rep<256; ++rep) {
         binary.fill(a,profile.size(),0);
@@ -160,6 +236,7 @@ int main() try {
     }
     edges.push_back({{1,0},{65537,1},{65538,2},{65539,3},{65540,4},{10000001,79}});
     check_profile(edges);
+    stress_simd();
     std::cout << "PASS " << profiles << " profiles, " << cycles << " cycles, "
               << edges.size() << " custom cycles, AVX2=" << have_avx2() << '\n';
 } catch (const std::exception& e) {

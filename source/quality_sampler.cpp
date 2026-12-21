@@ -1,3 +1,6 @@
+#if defined(__AVX512F__) && !defined(__clang__)
+#pragma GCC target("no-avx512f")
+#endif
 #include "quality_sampler.h"
 #include "random_generator.h"
 #include <algorithm>
@@ -15,21 +18,43 @@ bool have_avx2() {
 #endif
 }
 
+namespace { bool compatible_ticket_mapping(); }
+
+bool available(Method method) {
+    if(method==Method::avx2) return have_avx2();
+    if(method!=Method::simd256 && method!=Method::simd512) return true;
+#if defined(RADISEQ_AVX2_TARGET) && !defined(RADISEQ_DISABLE_SIMD)
+    if(!compatible_ticket_mapping()) return false;
+    if(method==Method::simd256) return have_avx2();
+#ifndef RADISEQ_DISABLE_AVX512
+    return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw");
+#endif
+#endif
+    return false;
+}
+
 Method selected_method() {
     const char* value = std::getenv("RADISEQ_QUALITY_SAMPLER");
     const std::string_view name = value ? value : "auto";
     if (name == "auto") return Method::indexed;
+    if (name=="simd256" || name=="simd512") {
+        const auto method=name=="simd256" ? Method::simd256 : Method::simd512;
+        if(!available(method)) throw std::runtime_error("Requested SIMD quality sampler unavailable on this CPU, library or build");
+        return method;
+    }
     if (name == "indexed") return Method::indexed;
     if (name == "binary") return Method::binary;
     if (name == "alias") return Method::alias;
     if (name == "avx2" && have_avx2()) return Method::avx2;
     if (name == "avx2") throw std::runtime_error("AVX2 quality sampling unavailable on this CPU or build");
-    throw std::runtime_error("RADISEQ_QUALITY_SAMPLER must be auto, binary, avx2, indexed or alias");
+    throw std::runtime_error("RADISEQ_QUALITY_SAMPLER must be auto, binary, avx2, indexed, simd256, simd512 or alias");
 }
 
 const char* method_name(Method m) {
     switch (m) {
         case Method::avx2: return "avx2";
+        case Method::simd256: return "simd256";
+        case Method::simd512: return "simd512";
         case Method::indexed: return "indexed";
         case Method::alias: return "alias";
         default: return "binary";
@@ -112,12 +137,19 @@ ThresholdBlock::ThresholdBlock(const QualityCdf& row, std::size_t start) {
 #endif
 
 Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
-    if (method == Method::avx2 && !have_avx2()) throw std::runtime_error("AVX2 unavailable");
+    if(!available(method)) throw std::runtime_error("Requested quality method unavailable");
+    const bool simd=method==Method::simd256 || method==Method::simd512;
+    if(simd || method==Method::indexed) index.reserve(profile.size());
     for (const auto& row : profile) {
         if (row.empty() || row.back().first != outcomes + 1)
             throw std::runtime_error("Incomplete quality CDF");
         if (method == Method::alias) aliases.emplace_back(row);
-        if (method == Method::indexed) index.emplace_back(row);
+        if (method == Method::indexed || simd) index.emplace_back(row);
+        if(simd){
+            // Encoded explicitly, independent of struct padding and aliasing.
+            for(const auto& e:index.back().entries)
+                packed.push_back(static_cast<int>(unsigned(e.last) | unsigned(e.first)<<16 | unsigned(e.second)<<24));
+        }
 #ifdef RADISEQ_AVX2_TARGET
         if (method == Method::avx2) {
             offsets.push_back(blocks.size());
@@ -127,7 +159,7 @@ Sampler::Sampler(QualityProfile profile, Method method) : method_(method) {
         }
 #endif
     }
-    if (method == Method::binary || method == Method::indexed) cdf = std::move(profile);
+    if (method == Method::binary || method == Method::indexed || simd) cdf = std::move(profile);
 }
 
 #ifdef RADISEQ_AVX2_TARGET
@@ -188,13 +220,114 @@ struct TicketDraw {
 };
 } // namespace
 
+void Sampler::scalar_group(short* dst,int begin,int count,rng::BulkMT& gen) const {
+    for(int i=begin;i<begin+count;++i)
+        dst[i]=index[i].sample(cdf[i],TicketDraw{}(gen));
+}
+
+#if defined(RADISEQ_AVX2_TARGET) && !defined(RADISEQ_DISABLE_SIMD)
+namespace {
+constexpr unsigned stride=(outcomes+IndexedRow::width-1)/IndexedRow::width;
+constexpr unsigned reject_limit=(std::uint64_t{1}<<32)%outcomes;
+
+// The rare dense bucket requires the original CDF. Only revisit flagged
+// cycles, using their original tickets without touching the generator.
+inline void repair(short* dst, const QualityCdf* cdf, const IndexedRow* index,
+                   unsigned mask, const unsigned* tickets) {
+    while(mask){
+        const unsigned j=__builtin_ctz(mask);
+        dst[j]=index[j].lookup(cdf[j],tickets[j]+2);
+        mask&=mask-1;
+    }
+}
+} // namespace
+
+// Consume a group only after every product passes the same rejection
+// test as TicketDraw. On a rejection or a partial MT block, regenerate
+// the entire group in order. No speculative word advances the cursor.
+__attribute__((target("avx2,no-avx512f")))
+void Sampler::fill256(short* dst, int length, rng::BulkMT& gen) const {
+    constexpr int lanes=8;
+    const auto scale=_mm256_set1_epi32(outcomes);
+    const auto offsets=_mm256_setr_epi32(0,stride,2*stride,3*stride,4*stride,5*stride,6*stride,7*stride);
+    const auto low16=_mm256_set1_epi32(65535);
+    const auto bias=_mm256_set1_epi32(INT32_MIN);
+    const auto limit=_mm256_set1_epi32(INT32_MIN+static_cast<int>(reject_limit));
+    int i=0;
+    for(;length-i>=lanes;i+=lanes){
+        const auto* words=gen.peek(lanes);
+        if(!words){ scalar_group(dst,i,lanes,gen); continue; }
+        const auto w=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(words));
+        const auto even=_mm256_mul_epu32(w,scale);
+        const auto odd=_mm256_mul_epu32(_mm256_srli_epi64(w,32),scale);
+        const auto lo=_mm256_blend_epi32(even,_mm256_slli_epi64(odd,32),0xaa);
+        const auto rejected=_mm256_cmpgt_epi32(limit,_mm256_xor_si256(lo,bias));
+        if(_mm256_movemask_epi8(rejected)){ scalar_group(dst,i,lanes,gen); continue; }
+        gen.consume(lanes);
+        const auto x=_mm256_blend_epi32(_mm256_srli_epi64(even,32),odd,0xaa);
+        const auto keys=_mm256_add_epi32(offsets,_mm256_srli_epi32(x,16));
+        const auto e=_mm256_i32gather_epi32(packed.data()+i*std::size_t{stride},keys,4);
+        const auto second=_mm256_cmpgt_epi32(_mm256_and_si256(x,low16),_mm256_and_si256(e,low16));
+        const auto q=_mm256_and_si256(_mm256_set1_epi32(255),
+            _mm256_blendv_epi8(_mm256_srli_epi32(e,16),_mm256_srli_epi32(e,24),second));
+        const auto scores=_mm_packus_epi32(_mm256_castsi256_si128(q),_mm256_extracti128_si256(q,1));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+i),scores);
+        const unsigned mask=_mm256_movemask_ps(_mm256_castsi256_ps(
+            _mm256_cmpeq_epi32(q,_mm256_set1_epi32(IndexedRow::search))));
+        if(mask){
+            alignas(32) unsigned tickets[lanes];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(tickets),x);
+            repair(dst+i,cdf.data()+i,index.data()+i,mask,tickets);
+        }
+    }
+    scalar_group(dst,i,length-i,gen);
+}
+
+#ifndef RADISEQ_DISABLE_AVX512
+__attribute__((target("avx512f,avx512bw")))
+void Sampler::fill512(short* dst, int length, rng::BulkMT& gen) const {
+    constexpr int lanes=16;
+    const auto scale=_mm512_set1_epi32(outcomes);
+    const auto offsets=_mm512_setr_epi32(0,stride,2*stride,3*stride,4*stride,5*stride,6*stride,7*stride,
+        8*stride,9*stride,10*stride,11*stride,12*stride,13*stride,14*stride,15*stride);
+    const auto low16=_mm512_set1_epi32(65535);
+    const auto limit=_mm512_set1_epi32(reject_limit);
+    int i=0;
+    for(;length-i>=lanes;i+=lanes){
+        const auto* words=gen.peek(lanes);
+        if(!words){ scalar_group(dst,i,lanes,gen); continue; }
+        const auto w=_mm512_loadu_si512(words);
+        const auto even=_mm512_mul_epu32(w,scale);
+        const auto odd=_mm512_mul_epu32(_mm512_srli_epi64(w,32),scale);
+        const auto lo=_mm512_mask_blend_epi32(0xaaaa,even,_mm512_slli_epi64(odd,32));
+        if(_mm512_cmplt_epu32_mask(lo,limit)){ scalar_group(dst,i,lanes,gen); continue; }
+        gen.consume(lanes);
+        const auto x=_mm512_mask_blend_epi32(0xaaaa,_mm512_srli_epi64(even,32),odd);
+        const auto keys=_mm512_add_epi32(offsets,_mm512_srli_epi32(x,16));
+        const auto e=_mm512_i32gather_epi32(keys,packed.data()+i*std::size_t{stride},4);
+        const auto second=_mm512_cmpgt_epi32_mask(_mm512_and_si512(x,low16),_mm512_and_si512(e,low16));
+        const auto q=_mm512_and_si512(_mm512_set1_epi32(255),
+            _mm512_mask_blend_epi32(second,_mm512_srli_epi32(e,16),_mm512_srli_epi32(e,24)));
+        _mm512_mask_cvtepi32_storeu_epi16(dst+i,0xffff,q);
+        const unsigned mask=_mm512_cmpeq_epi32_mask(q,_mm512_set1_epi32(IndexedRow::search));
+        if(mask){
+            alignas(64) unsigned tickets[lanes];
+            _mm512_store_si512(tickets,x);
+            repair(dst+i,cdf.data()+i,index.data()+i,mask,tickets);
+        }
+    }
+    scalar_group(dst,i,length-i,gen);
+}
+#endif
+#endif
+
 void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
     quality.clear();
     quality.reserve(length);
 #ifdef RADISEQ_AVX2_TARGET
     if (method_ == Method::avx2) return fill_avx2(quality, length, thread);
 #endif
-    if (method_ == Method::indexed) {
+    if (method_ == Method::indexed || method_==Method::simd256 || method_==Method::simd512) {
         quality.resize(length);
         auto fill_indexed=[&](auto& gen,auto draw) {
             for (int i=0; i<length; ++i)
@@ -202,7 +335,15 @@ void Sampler::fill(std::vector<short>& quality, int length, int thread) const {
         };
         static const bool compatible=compatible_ticket_mapping();
         auto& engine=rng::local_mt[thread];
-        if (auto* gen=engine.batch(); gen && compatible) fill_indexed(*gen,TicketDraw{});
+        if (auto* gen=engine.batch(); gen && compatible) {
+#if defined(RADISEQ_AVX2_TARGET) && !defined(RADISEQ_DISABLE_SIMD)
+            if(method_==Method::simd256) return fill256(quality.data(),length,*gen);
+#ifndef RADISEQ_DISABLE_AVX512
+            if(method_==Method::simd512) return fill512(quality.data(),length,*gen);
+#endif
+#endif
+            fill_indexed(*gen,TicketDraw{});
+        }
         else fill_indexed(engine,std::uniform_int_distribution<int>(2,outcomes+1));
         return;
     }
