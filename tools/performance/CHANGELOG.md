@@ -885,3 +885,66 @@ over buffer was small and the fourth finish versus buffer difference was
 only 0.28 Mbp/s. Prefer finish for the plain paired path at explicit budgets
 of five or more while keeping split selectable. A 2,400 Mbp trial needs
 320.86 ms less wall time than the finish median to reach 1,000 Mbp/s.
+
+## Phase 10 · GCC profile-guided optimization
+
+The pinned runner builds a native LTO control and a native LTO build
+optimized with GCC profile feedback from the same revision (`181f10f`).
+The compiler learns execution counts from the existing simulator. The
+read model, output format and random stream are unchanged. Both samplers
+share the same profile and the same two final executables. The normal
+build remains unprofiled, and `split` remains available explicitly.
+
+Training used a different synthetic reference and seed (910731) from
+the measured runs (424242 plus the round number). Both training runs
+emitted 40,000 PE150 pairs on a 6 Mb reference at 2×. The instrumented
+binary uses atomic updates. The runner checks for profiles for all
+translation units and treats GCC missing-profile and coverage-mismatch
+diagnostics as errors. It checks the profiles after replay to detect
+accidental use of an instrumented binary. The final binaries, build logs
+and training metadata are retained in the results directory.
+
+### Phase 10 results · shared AMD EPYC 9V74 host
+
+Quick profile, 30 Mb at 10×, 1 million PE150 pairs per trial, 8 logical
+CPUs, GCC 14.2, 96 MiB segment memory, 4,096 fragments per job, plain
+FASTQ with finish, AVX2 reverse complement and AVX-512 base calls.
+Eight seed-matched rounds in two balanced groups of four. One warmup
+per configuration, compilation and training excluded.
+
+| Compiler and quality | Median Mbp/s | Range | vs control | Wall ms | CPU s | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Native LTO, indexed | 274.22 | 215.62–330.02 | — | 1094.47 | 3.359 | 111.5 |
+| PGO, indexed | 291.13 | 219.98–336.42 | +6.17% | 1030.52 | 3.103 | 111.3 |
+| Native LTO, SIMD512 | 287.91 | 228.86–325.59 | +4.99% | 1042.00 | 3.130 | 111.4 |
+| PGO, SIMD512 | 309.49 | 214.71–325.60 | +12.86% | 969.38 | 2.750 | 111.1 |
+
+| Candidate vs comparison | Median paired ms saved | Wins |
+|---|---:|---:|
+| PGO vs LTO with indexed | 56.69 | 5/8 |
+| PGO vs LTO with SIMD512 | 2.63 | 4/8 |
+| SIMD512 vs indexed with PGO | 53.41 | 5/8 |
+| PGO with SIMD512 vs LTO with indexed | 74.85 | 6/8 |
+
+The combined configuration had the highest throughput median. The
+12.86% gain includes a sampler change. Holding SIMD512 fixed, PGO won
+only half of the rounds despite a 7.49% increase in the throughput
+median. Paired savings measure the median within-round difference in
+wall time. The wide ranges limit how confidently these numbers can be
+applied to the 7700X. The target on the standard workload remains
+2.400 s for 2,400 million bases.
+
+### Validation
+
+- The two instrumented runs matched on both FASTQ hashes. GCC recorded
+  both runs in all 15 translation-unit profiles.
+- Exact replay passed 48 combinations of build, sampler, read mode and
+  thread budget. All configurations passed one-slot queue, fused,
+  unordered, gzip, forced write failure and forced close failure tests.
+- Both PGO sampler choices passed simulation modes, mutation replay,
+  release safety and INDUCE integration tests.
+- An independent audit verified all 36 benchmark trials including warmups.
+  It checked executable and reference hashes, output mode, CPU allocation,
+  balanced order, counts, quality summaries, mate hashes and FASTQ bytes.
+
+[Trials](results/phase10-trials.csv) · [Summary](results/phase10-summary.csv)

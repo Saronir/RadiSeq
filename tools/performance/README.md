@@ -621,3 +621,93 @@ Mbp/s counts sequence bases only. Repeat the table with
 `python3 tools/performance/phase9_summary.py DIRECTORY`. The runner keeps
 individual logs, manifests, hashes and trial measurements, then removes
 its temporary builds.
+
+## Phase 10 · GCC profile-guided optimization
+
+From the repository root on the Ryzen 7 7700X, run
+
+```bash
+bash tools/performance/phase10.sh
+```
+
+The Linux runner uses GCC, GNU Make, Git, Python and the existing
+RadiSeq-Bench v1.1 directory. This four-way sweep requires AVX2, POPCNT
+and AVX-512F/BW. The compiler must support native LTO and the PGO flags
+in `tools/performance/pgo.mk`. The experiment was tested with GCC 14.2.
+It does not change the installed simulator or compiler.
+
+| Stage | Compiler optimization | Quality sampler |
+|---|---|---|
+| phase9 | Native LTO | Indexed |
+| pgo | Native LTO with profile feedback | Indexed |
+| lto512 | Native LTO | SIMD512 |
+| pgo512 | Native LTO with profile feedback | SIMD512 |
+
+Both final binaries come from the same source revision, `181f10f`. The
+control reproduces the phase 9 finish configuration. The only source
+change to the engine since the phase 9 benchmark is the default selection
+of finish for plain paired runs at explicit budgets of at least five.
+All four configurations explicitly use finish, AVX2 reverse complement
+and AVX-512 base calls. Only the two sampler choices and the presence of
+compiler profile feedback vary. Normal builds still use indexed quality.
+
+### Training and verification
+
+1. Compile an isolated, instrumented native LTO build using atomic
+   counters for the threaded workload. Run both samplers on a 6 Mb
+   synthetic reference at 2× with seed 910731. Each training run emits
+   40,000 read pairs. Check both mate hashes and the reference identity.
+2. Check for a nonempty profile for every translation unit. Force a full
+   rebuild in the same object directory with profile feedback. GCC treats
+   missing or incompatible profiles as errors. Partial training lets GCC
+   optimize functions outside the training workload without treating them
+   all as cold. Both quality samplers contribute to one shared profile.
+3. Force a clean recompilation with the usual native LTO flags for the
+   control. Verify exact replay and failure handling with both binaries
+   and both samplers. The profile files must remain unchanged.
+4. Use a different synthetic reference and seed series starting at 424242
+   for timing. Check the executable digest, algorithm selections, reference
+   identity and identical FASTQ hashes. The instrumented build, training,
+   replay and warmup times are excluded from the reported medians.
+
+### Reading and reusing the results
+
+The default standard workload uses 16 logical CPUs, 96 MiB segment memory,
+4,096 fragments per job, a 120 Mb reference at 20× and eight million PE150
+pairs per run. Each group of four timed rounds balances all positions and
+adjacent configuration pairs. Four warmups and sixteen measured trials
+write about 112 GB of FASTQ in total. Allow 10 GB free on the same filesystem
+used for the phase 9 comparison. The runner deletes each trial's FASTQs
+after checking them.
+
+Compare `pgo` against `phase9` to isolate PGO with indexed sampling.
+Compare `pgo512` against `lto512` for PGO with SIMD sampling, and against
+`pgo` for the sampler effect after training. Positive paired savings mean
+that the candidate took fewer milliseconds in the median matched round.
+The throughput percentages compare the medians of each configuration.
+At 2,400 Mbp per trial the target of 1,000 Mbp/s requires 2.400 seconds.
+
+The runner prints the results directory at completion. It contains
+`trials.csv`, `summary.csv`, `experiment.json`, logs and manifests,
+`training.json`, GCC profile checksums, compiler logs and both final
+machine-specific executables. The temporary training build is removed.
+To choose the output directory explicitly, pass a fresh path as the only
+argument. For example, a smaller eight-round comparison uses
+
+```bash
+CPUS=8 PROFILE=quick REPEATS=8 bash tools/performance/phase10.sh integration-results/phase10-quick
+```
+
+To repeat the summary, run `python3 tools/performance/phase10_summary.py DIRECTORY`.
+To use the trained binary on the same machine, set `run` to the directory
+printed by the sweep and supply a parameter file with a fresh output path.
+
+```bash
+RADISEQ_DATA_DIR="$PWD/radiSeqData" RADISEQ_QUALITY_SAMPLER=indexed \
+RADISEQ_BASE_CALL=avx512 RADISEQ_REVERSE_COMPLEMENT=avx2 RADISEQ_FASTQ_MODE=finish \
+"$run/bin/RadiSeq-pgo" Parameters.txt
+```
+
+Change the sampler to `simd512` to reproduce the other profiled setting.
+The compiled executables are native to the build machine and tied to
+the pinned source. Rebuild after changing the source or CPU target.

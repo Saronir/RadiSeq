@@ -11,7 +11,7 @@ import signal
 import subprocess
 import tempfile
 
-from stages import ROOT, PHASE9, check_identity, check_output_mode, check_phase6, phase6_env
+from stages import ROOT, PHASE9, PHASE10, check_identity, check_output_mode, check_phase6, phase6_env
 
 
 def file_limit():
@@ -45,6 +45,7 @@ def read_pairs(out):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bins', type=Path, required=True)
+    p.add_argument('--phase10', action='store_true')
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -60,7 +61,7 @@ def main():
                 ('unordered_gzip',8,7,False,True), ('write_limit',8,2,True,False),
                 ('close_limit',8,2,True,True)):
             limited = case.endswith('_limit')
-            for name in PHASE9:
+            for name in (PHASE10 if args.phase10 else PHASE9):
                 env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
                 phase6_env(env,name)
                 out = base/f'{case}-{name}'

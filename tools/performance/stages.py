@@ -17,12 +17,16 @@ PHASE6 = dict(phase5='avx2', load='avx2', direct='avx2', buckets='indexed', tick
 PHASE7 = dict.fromkeys(('phase6','scan','fast','template'), 'indexed')
 PHASE8 = dict(phase7='indexed', simd256='simd256', simd512='simd512')
 PHASE9 = dict.fromkeys(('phase8','buffer','finish','split'), 'indexed')
-SAMPLERS = {**PHASE6, **PHASE7, **PHASE8, **PHASE9}
+PHASE10 = dict(phase9='indexed', pgo='indexed', lto512='simd512', pgo512='simd512')
+PHASES = dict(phase6=PHASE6, phase7=PHASE7, phase8=PHASE8, phase9=PHASE9, phase10=PHASE10)
+SAMPLERS = {k: v for methods in PHASES.values() for k, v in methods.items()}
 ERROR_METHOD = os.environ.get('P6_BASE_CALL','avx2')
 
 
 def phase6_env(env, name):
-    if name in PHASE9:
+    if name in PHASE10:
+        env['RADISEQ_FASTQ_MODE'] = 'finish'
+    elif name in PHASE9:
         env['RADISEQ_FASTQ_MODE'] = 'buffer' if name == 'phase8' else name
     env.update(RADISEQ_QUALITY_SAMPLER=SAMPLERS[name], RADISEQ_REVERSE_COMPLEMENT='avx2',
                RADISEQ_BASE_CALL=ERROR_METHOD)
@@ -36,7 +40,7 @@ def check_phase6(manifest, name):
 
 
 def check_output_mode(manifest, name, paired, cpus):
-    expected = name
+    expected = 'finish' if name in PHASE10 else name
     if name == 'phase8':
         expected = None
     elif not paired or cpus == 1:
@@ -66,10 +70,8 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
     comparison = parser.add_mutually_exclusive_group()
-    comparison.add_argument('--phase9', action='store_true')
-    comparison.add_argument('--phase8', action='store_true')
-    comparison.add_argument('--phase7', action='store_true')
-    comparison.add_argument('--phase6', action='store_true')
+    for phase in PHASES:
+        comparison.add_argument('--'+phase, action='store_true')
     comparison.add_argument('--errors', type=Path, metavar='PHASE4_BINARY')
     comparison.add_argument('--reverse', type=Path, metavar='PHASE3_BINARY',
                            help='Compare phase 3 scalar, AVX2 and AVX-512 with fixed AVX2 quality')
@@ -79,8 +81,8 @@ def main():
     stages = ('binary','avx2','alias') if args.samplers else STAGES
     if args.reverse:
         stages = ('scalar','avx2','avx512')
-    if args.phase6 or args.phase7 or args.phase8 or args.phase9:
-        methods = PHASE9 if args.phase9 else PHASE8 if args.phase8 else PHASE7 if args.phase7 else PHASE6
+    methods = next((m for phase,m in PHASES.items() if getattr(args,phase)), None)
+    if methods:
         stages = tuple(methods)
         identities = {}
     if args.errors:
@@ -124,16 +126,28 @@ def main():
     if args.errors:
         meta.update(quality_sampler='avx2', reverse_complement='avx2',
                     phase4_baseline='26eae2938217da80de65be91fc1f472fffd5c6d3')
-    if args.phase6 or args.phase7 or args.phase8 or args.phase9:
+    if methods:
         meta.update(quality_samplers=methods, reverse_complement='avx2', base_call_method=ERROR_METHOD,
                     order_seed=83)
+    if args.phase10:
+        meta['fastq_modes'] = dict.fromkeys(stages,'finish')
+        meta['pgo'] = {s: s.startswith('pgo') for s in stages}
+        training = json.loads((args.bins/'training.json').read_text())
+        if (training['reference_sha256'] == meta['reference_sha256'] or
+                options['seed'] <= training['seed'] <= options['seed']+args.repeats):
+            raise ValueError('Training reference or seed reused in timed comparison')
+        meta['training'] = training
+        sha = {s: build['sha256'] for s,build in builds.items()}
+        if (sha['phase9'] != sha['lto512'] or sha['pgo'] != sha['pgo512']
+                or sha['phase9'] == sha['pgo'] or training['instrumented_sha256'] in sha.values()):
+            raise ValueError('Expected distinct LTO and PGO binaries without instrumentation')
     if args.phase9:
         meta['fastq_modes'] = {s: ('legacy' if s == 'phase8' else s) for s in stages}
     order = random.Random(83)
     schedule = []
     rotations = []
     for rep in range(args.repeats+1):
-        if args.phase9 and rep:
+        if (args.phase9 or args.phase10) and rep:
             # Each configuration occupies each position once. Each ordered
             # pair of neighbors appears once within four complete rounds.
             if not rotations:
@@ -174,7 +188,7 @@ def main():
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
             else:
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar'
-            if args.phase6 or args.phase7 or args.phase8 or args.phase9:
+            if methods:
                 phase6_env(os.environ, name)
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
@@ -198,12 +212,15 @@ def main():
                 if (manifest['quality_sampler'] != 'avx2' or manifest['reverse_complement'] != 'avx2'
                         or manifest.get('base_call_method','phase4') != name):
                     raise RuntimeError(f'{folder}: unexpected method')
-            if args.phase6 or args.phase7 or args.phase8 or args.phase9:
+            if methods:
                 manifest = json.loads((folder/'simulation_manifest.json').read_text())
                 check_phase6(manifest, name)
-                if args.phase9:
+                if args.phase10 and (manifest['executable_sha256'] != builds[name]['sha256']
+                                     or manifest['status'] != 'complete'):
+                    raise ValueError(f'Wrong binary or incomplete run for {name}')
+                if args.phase9 or args.phase10:
                     check_output_mode(manifest, name, True, args.cpus)
-                if args.phase7 or args.phase8 or args.phase9:
+                if not args.phase6:
                     check_identity(manifest, identities, meta['reference_sha256'])
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
