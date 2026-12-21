@@ -14,3 +14,9 @@ Base revision `cfd7a2c3a839642b575427012d50453721ff1394` on `radiseq-3.0-dev`.
 
 - Capture the quality length, grow each destination once and convert contiguous
   Phred scores to ASCII in place. Preserve one newline per FASTQ record.
+
+## Phase 2b · Reuse read templates
+
+- Refill per-worker, per-mate strings from the immutable segment. Swap the
+  reverse complement with a separate reusable buffer. Keep the original
+  template bounds, orientation decisions, artifacts and indel processing.

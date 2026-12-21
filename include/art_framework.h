@@ -21,6 +21,13 @@ class ART {
     double insertion_rate = 0, deletion_rate = 0;
     std::vector<std::map<int,char>> indel_map_vec;
     std::vector<std::string> read_seq_vec;
+    // Per-worker scratch. The input and reverse complement must never alias.
+    struct alignas(64) TemplateBuffers {
+        std::string bases;
+        std::string reverse;
+        void reverse_complement();
+    };
+    std::vector<TemplateBuffers> templates;
     std::vector<std::vector<int>> positions_vec;
     int make_indel_map(int threadID, bool balanced);
     void read_maker(const std::string&, int);

@@ -65,6 +65,7 @@ void ART::initialize_worker_storage(int threads) {
     if (threads < 1) throw std::runtime_error("Invalid ART worker count");
     indel_map_vec.assign(threads, {});
     read_seq_vec.assign(threads, {});
+    templates.resize(threads);
     positions_vec.assign(threads, std::vector<int>(read_length));
 }
 
@@ -129,6 +130,11 @@ int ART::make_indel_map(int thread, bool balanced) {
     return ins-del;
 }
 
+void ART::TemplateBuffers::reverse_complement() {
+    getReverseComplementarySeq(bases, reverse);
+    bases.swap(reverse);
+}
+
 void ART::generate_chimeric_read(std::string& read, int thread) {
     const int size = static_cast<int>(read.size());
     const int length = rng::rand_int(size/4, size*3/4, thread);
@@ -181,7 +187,8 @@ bool ART::generate_read_with_indel(const radiseq::SegmentContext& s, int thread)
     if (!allowed_start(s, start)) return false;
     int change = make_indel_map(thread, false);
     if (start + read_length-change > static_cast<long>(s.sequence.size())) change = make_indel_map(thread, true);
-    auto templ = s.sequence.substr(start, read_length-change);
+    auto& templ = templates[thread].bases;
+    templ.assign(s.sequence, start, read_length-change);
     if (rng::rand_double(0,1,thread) < read_artifacts_rate_dist[0]) generate_chimeric_read(templ, thread);
     read_maker(templ, thread);
     return true;
@@ -207,15 +214,17 @@ bool ART::generate_paired_reads_with_indel(const radiseq::SegmentContext& s, ART
     if (!allowed_start(s,start2)) return false;
     // Use the full nominal read span for the reverse mate, so the outer end
     // remains anchored even when an insertion shortens the consumed template.
-    auto t1 = s.sequence.substr(start1, std::max(read_length, read_length-change1));
-    auto t2 = s.sequence.substr(start2, std::max(read_length, read_length-change2));
+    auto& t1 = r1.templates[thread].bases;
+    auto& t2 = r2.templates[thread].bases;
+    t1.assign(s.sequence, start1, std::max(read_length, read_length-change1));
+    t2.assign(s.sequence, start2, std::max(read_length, read_length-change2));
     const auto orientation = weighted_index(read_pair_orientation_dist, thread);
     if (orientation == 0) {
-        std::string reverse; getReverseComplementarySeq(t2, reverse); t2.swap(reverse);
+        r2.templates[thread].reverse_complement();
         if (rng::rand_double(0,1,thread) < read_artifacts_rate_dist[0]) r1.generate_chimeric_read(t1, thread);
         if (rng::rand_double(0,1,thread) < read_artifacts_rate_dist[0]) r2.generate_chimeric_read(t2, thread);
     } else if (orientation == 1) {
-        std::string reverse; getReverseComplementarySeq(t1, reverse); t1.swap(reverse);
+        r1.templates[thread].reverse_complement();
     }
     // Other orientation remains FF, as in the supplied engine.
     r1.read_maker(t1, thread); r2.read_maker(t2, thread);
