@@ -319,7 +319,8 @@ elapsed seconds. Both mates contribute even where they overlap. The clock
 starts immediately before launching the CPU-pinned command and stops at
 process exit. It includes reference ingestion, simulation, FASTQ writing
 and close. Synthetic input creation, auditing, profiling and hash checks
-are outside the timed runs. The benchmark does not force a physical disk
+are outside the timed runs. RadiSeq calls fsync on staged output files and
+directories during transaction commit. The harness adds no system-wide
 flush. Throughput alone cannot establish fidelity or equivalent model cost.
 
 - summary.csv gives medians, ranges, percentage change from the previous
@@ -361,14 +362,15 @@ simulator is run. The script removes each FASTQ pair after checking it.
 Expect about 22 GB of cumulative FASTQ writes at the standard setting.
 Logs and timing.csv go into a new timing subdirectory in the results folder.
 
-Raw times are in seconds. The terminal reports medians in milliseconds.
+The timing.csv duration fields are in seconds. Terminal durations are in milliseconds.
 Layout, identity and template construction run before bulk sequencing.
 Bulk includes engine setup, the concurrent pipeline and file close.
 The pipeline includes all worker, writer and dispatcher activity. Do not
 sum overlapping measurements. Worker values are means over generation
 workers. Writer write measures calls to output both mates, including
-buffering and any stalls. Close includes publishing the files. Neither
-forces durable storage. Queue calls include waiting and scheduling.
+buffering and any stalls. Writer close includes creating the staged names and
+removing partial names. The final file and directory syncs occur during
+transaction commit after the bulk phase. Queue calls include waiting and scheduling.
 
 - A large worker_generate fraction alongside substantial writer_pop means
   the writer often waits for completed blocks. Investigate read generation.
@@ -381,3 +383,40 @@ forces durable storage. Queue calls include waiting and scheduling.
 
 Use uninstrumented phase6.sh trials for throughput comparisons. These
 diagnostics measure elapsed intervals and add some instrumentation cost.
+
+### Test earlier FASTQ writeback on Linux
+
+```bash
+python3 tools/performance/phase6_timing.py --compare-writeback --repeats 5
+```
+
+The script uses the original tickets seeds, CPU affinity and base-call
+method. It alternates which method runs first within each pair. One warmup
+per method is excluded. Five timed pairs plus warmups write about 67 GB
+of FASTQs in total with the standard workload. Only one pair of files
+is needed at a time. Use the same filesystem for both methods. The plain
+mode alone remains available by omitting --compare-writeback.
+
+The instrumented comparison uses the benchmark's wait4 timer. It checks
+the two recorded FASTQ hashes, total bytes and expected writeback request
+counts for every run. It requires the Linux sync_file_range interface.
+An unsupported request fails the diagnostic and records the error in the
+trial log. A smoke workload below 32 MiB per mate cannot test this change.
+
+- Plain follows the normal stream path. Writeback keeps the temporary
+  file descriptor open and requests writeback of each full 32 MiB range
+  of that mate with SYNC_FILE_RANGE_WRITE during generation. The request
+  may itself take time. It does not guarantee durability.
+- r1_hint and r2_hint are included in writer_write. The two stream closes
+  (including closing the extra descriptor for writeback), link calls and
+  partial-name removals are all included in writer_close.
+- commit includes fastq_sync, the calls to synchronize both staged FASTQs.
+  Both modes keep the same final synchronization, no-overwrite checks
+  and completion manifest. File close and transaction commit are separate.
+- Select using end-to-end wall time across matched seeds. Check the pipeline
+  and commit spans to see whether a shorter close simply moved work.
+  Medians of separate operations need not add to a median total.
+
+The alternate implementation exists only inside the temporary diagnostic
+build. It does not modify the simulator binary, repository engine code,
+operating system settings or earlier benchmark outputs.

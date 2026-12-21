@@ -5,12 +5,12 @@ import csv
 from datetime import datetime
 import json
 import os
+import shutil
 from pathlib import Path
 from statistics import median
 import subprocess as sp
 import sys
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = 'e1788393b3d5f35ce5a334f4f4cbe5f0721f77f9'
@@ -43,6 +43,9 @@ def instrument(src):
         path.write_text(HEADER+text)
 
     edit('radiSeqSimulator.cpp', [
+        ('        transaction.commit(std::move(manifest));', '''        const auto commit_start=timing::now();
+        transaction.commit(std::move(manifest));
+        timing::report("commit",timing::now()-commit_start);'''),
         ('    if(from_sdd) {\n        std::cout', '''    const double layout_start=timing::now();
     if(from_sdd) {
         std::cout'''),
@@ -61,7 +64,71 @@ def instrument(src):
         ('        std::cout<<"\\n Bulk-cell sequencing of cells are now complete.', '''        timing::report("bulk",timing::now()-bulk_start);
         std::cout<<"\\n Bulk-cell sequencing of cells are now complete.'''),
     ])
+    edit('run_integrity.cpp', [
+        ('    for(const auto& p:files) {check_interrupted();sync_regular_file(p);}', '''    double fastq_sync=0;
+    for(const auto& p:files) {
+        check_interrupted();
+        const auto t=timing::now();
+        sync_regular_file(p);
+        if(p.extension()==".fastq") fastq_sync+=timing::now()-t;
+    }
+    timing::report("fastq_sync",fastq_sync);'''),
+    ])
     edit('sequencing.cpp', [
+        ('#include <fstream>', '''#include <fstream>
+#include <fcntl.h>
+#include <cstdlib>'''),
+        ('    std::ofstream plain;', '''    std::ofstream plain;
+    int hint_fd=-1;
+    off64_t submitted=0,bytes=0;
+    double hint_seconds=0,stream_seconds=0,link_seconds=0,unlink_seconds=0;
+    unsigned hints=0;'''),
+        ('            ::close(fd);plain.open(part,std::ios::binary);', '''            const auto* mode=std::getenv("RADISEQ_DIAG_WRITEBACK");
+            if(mode && *mode=='1') hint_fd=fd;
+            else ::close(fd);
+            plain.open(part,std::ios::binary);'''),
+        ('            if(!plain){std::remove(part.c_str());', '''            if(!plain){if(hint_fd>=0)::close(hint_fd);std::remove(part.c_str());'''),
+        ('    ~FastqWriter(){if(file)', '    ~FastqWriter(){if(hint_fd>=0)::close(hint_fd);if(file)'),
+        ('if(!plain)throw std::runtime_error("FASTQ write failed");return;}', '''if(!plain)throw std::runtime_error("FASTQ write failed");
+            bytes+=record.size();
+            // Submit complete 32 MiB ranges without a wait flag. Preserve
+            // stream close, exclusive publication and the transaction fsync.
+            constexpr off64_t chunk=32LL*1024*1024;
+            if(hint_fd>=0 && bytes-submitted>=chunk) {
+                const auto start=timing::now();
+                if(::sync_file_range(hint_fd,submitted,chunk,SYNC_FILE_RANGE_WRITE)!=0)
+                    throw std::runtime_error(std::string("sync_file_range failed: ")+std::strerror(errno));
+                hint_seconds+=timing::now()-start;
+                submitted+=chunk;
+                ++hints;
+            }
+            return;}'''),
+        ('    void close(){\n        if(file)', '''    void close(){
+        const auto start=timing::now();
+        if(file)'''),
+        ('        if(::link(part.c_str(),path.c_str())', '''        if(hint_fd>=0) {
+            const int fd=hint_fd; hint_fd=-1;
+            if(::close(fd)!=0) throw std::runtime_error("Writeback descriptor close failed");
+        }
+        const auto after_close=timing::now();
+        stream_seconds=after_close-start;
+        if(::link(part.c_str(),path.c_str())'''),
+        ('        if(std::remove(part.c_str())!=0)', '''        const auto after_link=timing::now();
+        link_seconds=after_link-after_close;
+        if(std::remove(part.c_str())!=0)'''),
+        ('        part.clear();', '''        unlink_seconds=timing::now()-after_link;
+        part.clear();'''),
+        ('    void close(){\n        const auto start=timing::now();', '''    void timings(const std::string& mate) const {
+        auto report=[&](const char* key,double x){timing::report((mate+key).c_str(),x);};
+        report("_close",stream_seconds);
+        report("_link",link_seconds);
+        report("_unlink",unlink_seconds);
+        report("_hint",hint_seconds);
+        report("_requests",hints);
+        report("_bytes",bytes);
+    }
+    void close(){
+        const auto start=timing::now();'''),
         ('    const auto allocations = allocate_bulk', '''    timing::report("engine_setup",timing::now()-setup_start);
     const auto allocations = allocate_bulk'''),
         ('    SequencingEngine engine(p,genomes,pool);\n    timing::report', '''    const auto setup_start=timing::now();
@@ -71,6 +138,9 @@ def instrument(src):
     r1.close(); if (r2) r2->close();
     timing::report("writer_close",timing::now()-close_start);
     report_fastq_output.push_back'''),
+        ('    timing::report("writer_close",timing::now()-close_start);', '''    timing::report("writer_close",timing::now()-close_start);
+    if(!r2) throw std::runtime_error("Expected paired-end output");
+    r1.timings("r1"); r2->timings("r2");'''),
         ('        auto launch_workers=[&] {', '''        std::vector<timing::Worker> timers(threads);
         double writer_pop=0, writer_write=0, credit_wait=0;
         const auto pipeline_start=timing::now();
@@ -125,7 +195,7 @@ def build(src, jobs):
     return src/'objects-native/lto/RadiSeq'
 
 
-def replay(root, exe, trials, meta, output, suite):
+def replay(root, exe, trials, meta, output, suite, compare=False):
     sys.path.insert(0,str(suite.resolve()))
     import adapters
     import bench
@@ -137,7 +207,12 @@ def replay(root, exe, trials, meta, output, suite):
         raise ValueError('Use the original host with a phase 6 run of at least 5 CPUs')
     spec = dict(exe=exe,data=str(ROOT/'radiSeqData'))
     rows = []
-    for trial in trials:
+    methods = ('plain','writeback') if compare else ('plain',)
+    schedule = [(trial,method) for i,trial in enumerate(trials)
+                for method in (methods if i%2 else methods[::-1])]
+    if shutil.disk_usage(output).free < int(trials[0]['fastq_bytes'])+6*(root/'synthetic.fa').stat().st_size:
+        raise ValueError('Insufficient free space for one trial')
+    for trial,method in schedule:
         rep, seed = int(trial['repeat']), int(trial['seed'])
         with tempfile.TemporaryDirectory(dir=output) as d:
             work = Path(d)/'payload'
@@ -146,12 +221,13 @@ def replay(root, exe, trials, meta, output, suite):
             env.update(RADISEQ_QUALITY_SAMPLER='indexed',RADISEQ_BASE_CALL=meta['base_call_method'],
                        RADISEQ_REVERSE_COMPLEMENT='avx2')
             cmd = ['taskset','-c',','.join(map(str,cpus)),*argv]
-            log = output/f'run-{rep}.log'
-            with log.open('w') as f:
-                start = time.perf_counter()
-                sp.run(cmd,cwd=work,env=dict(os.environ,**env),stdout=f,stderr=sp.STDOUT,
-                       check=True,timeout=3600)
-                elapsed = time.perf_counter()-start
+            log = output/f'{method}-{rep}.log'
+            env['RADISEQ_DIAG_WRITEBACK']='1' if method=='writeback' else '0'
+            # Match the original bench.py launch and wait4 measurement.
+            stats=bench.measure(cmd,work,env,log,3600)
+            elapsed=stats['wall_s']
+            if stats['exit_code']:
+                raise RuntimeError(f'{method} pass {rep} failed. Inspect {log}\n'+log.read_text()[-500:])
             hashes = [bench.digest(path) for path in sorted(work.rglob('*.fastq'))]
             if hashes!=[trial['r1_sha256'],trial['r2_sha256']]:
                 raise ValueError(f'FASTQ mismatch for seed {seed}')
@@ -163,30 +239,50 @@ def replay(root, exe, trials, meta, output, suite):
                         raise ValueError('Expected one bulk cell')
                     values[key] = float(value)
             required = {'layout','identity','template_index','bulk','pipeline','worker_generate',
-                        'worker_push','worker_pop','writer_write','writer_pop','credit_wait','engine_setup','writer_close'}
+                        'worker_push','worker_pop','writer_write','writer_pop','credit_wait','engine_setup','writer_close',
+                        'fastq_sync','commit'}
+            required.update(f'{mate}_{key}' for mate in ('r1','r2') for key in
+                            ('close','link','unlink','hint','requests','bytes'))
             if set(values)!=required or not 0<values['pipeline']<=values['bulk']<=elapsed:
                 raise ValueError(f'Incomplete timing for seed {seed}')
-            rows.append(dict(repeat=rep,seed=seed,wall=elapsed,**values))
-            print(f'pass {rep}  {elapsed:.3f} s  both FASTQ hashes matched',flush=True)
+            if values['r1_bytes']+values['r2_bytes'] != int(trial['fastq_bytes']):
+                raise ValueError('Unexpected output size')
+            for mate in ('r1','r2'):
+                expected = int(values[mate+'_bytes'])//(32*1024*1024) if method=='writeback' else 0
+                if values[mate+'_requests']!=expected:
+                    raise ValueError(f'Unexpected writeback count for {method} {mate}')
+            speed = int(trial['pairs'])*300/elapsed/1e6
+            rows.append(dict(repeat=rep,seed=seed,method=method,wall=elapsed,mbps=speed,cpu_s=stats["cpu_s"],**values))
+            print(f'{method:9} pass {rep}  {elapsed:.3f} s  both FASTQ hashes matched',flush=True)
     with (output/'timing.csv').open('x',newline='') as f:
         w = csv.DictWriter(f,fieldnames=rows[0],lineterminator='\n')
         w.writeheader()
         w.writerows(rows)
-    def med(name):
-        return median(r[name] for r in rows if r['repeat'])
-    print('Median elapsed times in ms, excluding warmup')
-    for name in ['wall','layout','identity','template_index','bulk','engine_setup','pipeline','writer_close']:
-        print(f'{name:18} {1000*med(name):8.1f}')
-    print('Overlapping pipeline activity in ms and % of pipeline wall time')
-    for name in ['worker_generate','worker_pop','worker_push','writer_write','writer_pop','credit_wait']:
-        fraction=median(r[name]/r['pipeline'] for r in rows if r['repeat'])
-        print(f'{name:18} {1000*med(name):8.1f}  {100*fraction:5.1f}%')
-    print('Worker times are per-worker means. Queue calls include waiting and scheduling.')
+    timed={m:[r for r in rows if r['method']==m and r['repeat']] for m in methods}
+    def med(m,name):
+        return median(r[name] for r in timed[m])
+    print('Diagnostic medians in ms, warmup excluded. Nested intervals overlap.')
+    print(f'{"operation":18}',*(f'{m:>11}' for m in methods))
+    for key in ('wall','layout','identity','template_index','bulk','engine_setup','pipeline',
+                'worker_generate','worker_pop','worker_push','writer_write','writer_pop',
+                'credit_wait','r1_hint','r2_hint','writer_close','r1_close','r2_close',
+                'r1_link','r2_link','r1_unlink','r2_unlink','commit','fastq_sync'):
+        print(f'{key:18}',*(f'{1000*med(m,key):11.3f}' for m in methods))
+    if compare:
+        count = len(timed['plain'])
+        wins = sum(a['wall']>b['wall'] for a,b in zip(timed['plain'],timed['writeback']))
+        delta = 100*(med('writeback','mbps')/med('plain','mbps')-1)
+        print(f"Instrumented Mbp/s     {med('plain','mbps'):8.2f}    {med('writeback','mbps'):8.2f}")
+        print(f'Writeback won {wins}/{count} matched rounds. Median throughput change {delta:+.2f}%.')
+        if not any(r['r1_requests']+r['r2_requests'] for r in timed['writeback']):
+            print('WARNING: No 32 MiB writeback ranges. This is a smoke check only.')
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('results',nargs='?',type=Path)
+    p.add_argument('--compare-writeback',action='store_true',
+                   help='Alternate the baseline with Linux writeback requests every 32 MiB per mate')
     p.add_argument('--repeats',type=int,default=3)
     p.add_argument('--suite',type=Path,default=Path(os.environ.get('SUITE',Path.home()/'Downloads/RadiSeq-Bench')))
     p.add_argument('--jobs',type=int,default=6)
@@ -214,7 +310,7 @@ def main():
     print('Diagnostic output',output,flush=True)
     with tempfile.TemporaryDirectory(dir=output) as folder:
         exe=build(Path(folder),args.jobs)
-        replay(root,exe,trials,meta,output,args.suite)
+        replay(root,exe,trials,meta,output,args.suite,args.compare_writeback)
 
 
 if __name__=='__main__':

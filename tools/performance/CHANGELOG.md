@@ -489,3 +489,61 @@ The diagnostic passed a quick-profile run on the eight-CPU EPYC host
 with exact R1 and R2 matches for warmup and three measured seeds.
 A separate negative control with a deliberately incorrect R1 digest
 failed as expected. Ryzen elapsed intervals have not been measured here.
+
+### Phase 6 FASTQ timing follow-up · Ryzen 7 7700X
+
+User-reported diagnostic on the 16-CPU standard workload. Warmup 3.523 s,
+then 4.422, 4.372 and 4.275 s. All four runs matched both FASTQ digests.
+The 4.372 s median corresponds to 548.95 Mbp/s over 2,400 million bases.
+Keep this separate from the 669.60 Mbp/s uninstrumented median. The
+environments and I/O state at the two measurement times can differ.
+
+| Interval | Median ms | Scope |
+|---|---:|---|
+| Layout | 88.3 | Before bulk |
+| Identity | 185.6 | Before bulk |
+| Template and index | 381.7 | Before bulk |
+| Bulk | 3,596.6 | Includes setup, pipeline and close |
+| Engine setup | 0.5 | Inside bulk |
+| Pipeline | 1,745.6 | Concurrent |
+| Writer close | 1,755.2 | After pipeline, before commit |
+| Worker generation | 1,462.9 | Per-worker mean within pipeline |
+| Worker pop / push | 265.5 / 0.2 | Per-worker mean within pipeline |
+| Writer write / pop | 1,702.5 / 30.7 | Within pipeline |
+| Dispatcher credit wait | 1,719.1 | Within pipeline |
+
+The writer spent 97.4% of the pipeline interval in paired writes. The
+subsequent close span was about 40% of wall time by ratio of medians.
+It combines two stream closes, exclusive links and removals of partial
+names. It excludes the final transaction fsync calls. Credit waits overlap
+other work and cannot be added to write or generation times.
+
+The revised diagnostic measures these operations separately and includes
+an opt-in comparison of 32 MiB writeback requests during generation.
+Both modes synchronize staged outputs and directories as before. No
+production behavior changed. See the runner guide for the exact command.
+
+### Writeback experiment · EPYC VM, quick profile
+
+Same eight logical CPUs, AVX2 errors, indexed quality and uncompressed
+PE150 as the earlier quick profile. Each mate had ten complete 32 MiB
+ranges. One excluded warmup and seven timed seeds per method, alternating
+order. All 16 runs matched both recorded hashes, bytes and request counts.
+
+| Median | Plain | Earlier writeback |
+|---|---:|---:|
+| Wall, ms | 1,383.91 | 1,348.96 |
+| Throughput, Mbp/s | 216.78 | 222.39 |
+| Writer calls during pipeline, ms | 394.48 | 684.64 |
+| Writer close, ms | 66.90 | 0.69 |
+| Transaction commit, ms | 154.38 | 14.25 |
+| FASTQ sync within commit, ms | 0.83 | 0.64 |
+
+Writeback won five of seven rounds (+2.59% by throughput medians).
+A preliminary run using the older subprocess timer gave +10.41% with
+four wins in seven rounds. The table uses the same wait4 timer as the
+benchmark suite. Results varied substantially. A smaller close interval
+alone does not justify enabling this by default. The 7700X writeback
+comparison remains unmeasured.
+
+[Matched diagnostic runs](results/phase6-writeback-quick.csv)
