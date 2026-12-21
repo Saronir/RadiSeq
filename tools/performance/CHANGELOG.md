@@ -695,3 +695,22 @@ respectively. A smaller workload on another CPU cannot establish either rate.
 
 [Full trials](results/phase7-trials.csv) · [Summary](results/phase7-summary.csv) ·
 [Startup trials](results/phase7-reference.csv)
+
+### Phase 7 · Ryzen 7 7700X, 16 logical CPUs
+
+User-reported standard run `phase7-20261220-205425`. 120 Mb at 20×,
+2,400 Mbp per trial. One warmup per build excluded. The runner confirmed
+matched FASTQs and reference identities. [Trial rates](results/phase7-7700x-trials.csv)
+are transcribed to the precision displayed by the runner.
+
+| Stage | Median Mbp/s | Wall ms | Separate startup ms | Peak RSS MiB | Wins vs phase 6 |
+|---|---:|---:|---:|---:|---:|
+| phase6 | 683.32 | 3512.24 | 670.16 | 707.2 | — |
+| scan | 705.50 | 3401.86 | 574.48 | 706.4 | 3/5 |
+| fast | 706.00 | 3399.46 | 460.50 | 706.2 | 4/5 |
+| template | 805.27 | 2980.36 | 194.13 | 415.8 | 5/5 |
+
+The final build gained 17.85% in median throughput and cleared 800 Mbp/s
+in three of five rounds. At this workload 1,000 Mbp/s requires another
+580.36 ms off the median. Even eliminating the entire measured startup
+would leave substantial time to save during sequencing and output.
