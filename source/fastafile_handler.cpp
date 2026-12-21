@@ -155,6 +155,7 @@ public:
         left-=count;
         return start;
     }
+    const char* position() const { return cursor; }
     void header(const std::string& text) {
         std::memcpy(take(text.size()),text.data(),text.size());
     }
@@ -168,6 +169,8 @@ public:
         if(pos==size || data[pos]!='>') throw std::runtime_error("Missing reference FASTA header");
         const auto* eol=static_cast<const char*>(std::memchr(data+pos,'\n',size-pos));
         if(!eol) throw std::runtime_error("Empty FASTA record");
+        if(std::memchr(data+pos,0,static_cast<std::size_t>(eol-(data+pos))))
+            throw std::runtime_error("NUL in reference FASTA header");
         pos=static_cast<std::size_t>(eol-data)+1;
         const auto initial=left;
         while(pos<size && data[pos]!='>'){
@@ -215,26 +218,36 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
     std::vector<double> chrm_GC_fraction;
     const int paired=chrmMapping ? (nChrms-unpaired_chromosomes)/2 : 0;
     std::size_t pos=0;
+    // Both diploid orders emit copy 1 before copy 2. Retain views of
+    // the first pair of strands so each input record is normalized once.
+    struct Strands {
+        const char *forward, *reverse;
+        std::size_t length;
+        radiseq::rc::Counts counts;
+    };
+    std::vector<Strands> originals;
+    originals.reserve(paired);
     for(int i=0;i<nChrms;++i){
         const bool duplicate=i<2*paired;
         const int source=!duplicate ? i-paired : (chrmMapping==1 ? i/2 : i%paired);
         const int copy=!duplicate ? 0 : (chrmMapping==1 ? i%2+1 : i/paired+1);
-        if(chrmMapping==2 && i==paired) pos=0; // grouped copies restart at the first record
         const auto name=nChrms-i<=unpaired_chromosomes ? ">chrXY_"+std::to_string(nChrms-i)
                                                       : ">chr"+std::to_string(source+1);
         const auto suffix=copy ? "_copy"+std::to_string(copy)+"\n" : std::string("\n");
         out.header(name+"a"+suffix);
-        const char* forward=out.take(0);
-        const auto record_start=pos;
-        const auto length=out.forward(input,size,pos);
+        const char* forward=out.position();
+        const Strands* original=copy==2 ? &originals.at(source) : nullptr;
+        const auto length=original ? original->length : out.forward(input,size,pos);
         if(length>static_cast<std::size_t>(std::numeric_limits<long>::max()/2-seqLength))
             throw std::overflow_error("Reference template length overflow");
+        if(original) std::memcpy(out.take(length),original->forward,length);
         out.newline();
         out.header(name+"b"+suffix);
-        const auto counts=count(forward,out.take(length),length);
+        char* reverse=out.take(length);
+        if(original) std::memcpy(reverse,original->reverse,length);
+        const auto counts=original ? original->counts : count(forward,reverse,length);
+        if(copy==1) originals.push_back({forward,reverse,length,counts});
         out.newline();
-        // Adjacent copies use the same input record. Rewind only the input.
-        if(chrmMapping==1 && copy==1) pos=record_start;
         const double gc=GC_binSize>0 && counts.known ? static_cast<double>(counts.gc)/counts.known : 0.0;
         genome_gc+=static_cast<long double>(gc)*counts.known;
         genome_known+=counts.known;

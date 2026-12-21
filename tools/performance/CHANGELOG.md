@@ -640,3 +640,9 @@ Write normalized sequence and counted reverse complement into bounded,
 non-overlapping final spans. Remove batch strings and the full scratch fill.
 Keep the preallocation, post-build checks, read-only protection, strand naming
 and GC weighting. The private unused tail now starts with NUL.
+
+### Template review
+
+The final template candidate reuses both validated strands and their counts
+for the second diploid copy in paired and grouped order. Reject an embedded
+NUL in a FASTA header before normalization, as the old mapped reader did.
