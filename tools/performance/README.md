@@ -338,3 +338,46 @@ flush. Throughput alone cannot establish fidelity or equivalent model cost.
   Historical experiments with a previous control and the working checkout
   as candidate can change as the checkout advances. The phase 6 comparison
   pins all five builds.
+
+### Replay wall timings from an existing phase 6 run
+
+```bash
+python3 tools/performance/phase6_timing.py
+```
+
+This selects the most recently written integration-results/phase6-*/trials.csv.
+For a specific run, pass the directory containing that CSV as the first
+argument. Keep the original synthetic reference, fragments, experiment.json,
+the phase 6 Git history and the same RadiSeq-Bench v1.1 installation.
+Use SUITE to override its directory. Run on the original machine with the
+same CPU affinity available. The script supports the standard ordered bulk
+pipeline with a CPU limit of at least five.
+
+The script instruments a temporary archive of e178839, recompiles it and
+replays the tickets warmup and up to three timed seeds by default. Use
+--repeats to change the number. It uses the experiment's base-call choice.
+Both FASTQ hashes must match the recorded trial for each seed. No other
+simulator is run. The script removes each FASTQ pair after checking it.
+Expect about 22 GB of cumulative FASTQ writes at the standard setting.
+Logs and timing.csv go into a new timing subdirectory in the results folder.
+
+Raw times are in seconds. The terminal reports medians in milliseconds.
+Layout, identity and template construction run before bulk sequencing.
+Bulk includes engine setup, the concurrent pipeline and file close.
+The pipeline includes all worker, writer and dispatcher activity. Do not
+sum overlapping measurements. Worker values are means over generation
+workers. Writer write measures calls to output both mates, including
+buffering and any stalls. Close includes publishing the files. Neither
+forces durable storage. Queue calls include waiting and scheduling.
+
+- A large worker_generate fraction alongside substantial writer_pop means
+  the writer often waits for completed blocks. Investigate read generation.
+- A large writer_write fraction alongside substantial worker_pop can reflect
+  output backpressure. Check credit_wait and queue behavior together.
+  Credit waits alone are expected with a bounded pipeline.
+- Long serial startup can dominate improvements to parallel loops. Inspect
+  the separate layout, identity and template_index spans before combining
+  any passes. Retain all validation and reference identity checks.
+
+Use uninstrumented phase6.sh trials for throughput comparisons. These
+diagnostics measure elapsed intervals and add some instrumentation cost.

@@ -441,3 +441,51 @@ wall time spent waiting for work or writing to disk.
 [Trial data](results/phase6-trials.csv) · [Summary](results/phase6-summary.csv) ·
 [Quality timings](results/phase6-micro.csv) · [Profile](results/phase6-profile.csv) ·
 [Metadata](results/phase6-experiment.json) · [Runner guide](README.md)
+
+### Phase 6 follow-up · Ryzen 7 7700X, 16 logical CPUs
+
+The user reported the following matched standard PE150 medians with AVX-512
+error checks. The isolated tests use a single bulk engine. The load stage
+kept phase 5 quality code.
+
+| Build | End to end, Mbp/s | vs phase 5 | R1, million draws/s | R2, million draws/s |
+|---|---:|---:|---:|---:|
+| phase5 | 552.55 | — | 224.74 | 223.78 |
+| load | 637.38 | +15.35% | — | — |
+| direct | 664.39 | +20.24% | 314.54 | 314.60 |
+| buckets | 664.03 | +20.18% | 296.77 | 301.99 |
+| tickets | 669.60 | +21.18% | 489.36 | 504.35 |
+
+The biggest measured step was reference loading (+84.83 Mbp/s).
+From direct to tickets, quality throughput rose 55.58% and 60.31% for
+the two mates, with a 0.78% increase in median WGS throughput. The raw
+per-trial wall times were not supplied, so the smaller differences may
+reflect run-to-run variation.
+
+[User-supplied flat profile](results/phase6-7700x-profile.csv), shell prompt
+removed. Both profile runs matched the expected FASTQ digests.
+
+| Region | Phase 5 samples | Tickets samples | % of all tickets samples |
+|---|---:|---:|---:|
+| Quality fill including inlined work | 2,184 | 1,698 | 29.09% |
+| Unresolved libc | 1,488 | 1,679 | 28.76% |
+| AVX-512 base-call screening | 702 | 826 | 14.15% |
+| MT refill | 250 | 270 | 4.62% |
+| Mapped FASTA extraction, identity and layout | 244 | 333 | 5.70% |
+| FASTQ record assembly | 69 | 90 | 1.54% |
+| Total, including libraries | 7,614 | 5,838 | 100% |
+
+The top two named RadiSeq functions account for 2,524 of 3,792 executable
+samples (66.56%) or 43.23% of all samples. The profile cannot resolve
+the unnamed libc activity or distinguish a blocked writer from a starved
+worker. The three named character classifications fell from 702 samples
+to zero. Function inlining and different sample totals limit comparisons.
+
+Added a disposable timing build to measure serial setup, pipeline work
+and queue waits against the existing FASTQ hashes. The simulator and
+its defaults are unchanged. See the runner guide for interpretation.
+
+The diagnostic passed a quick-profile run on the eight-CPU EPYC host
+with exact R1 and R2 matches for warmup and three measured seeds.
+A separate negative control with a deliberately incorrect R1 digest
+failed as expected. Ryzen elapsed intervals have not been measured here.
