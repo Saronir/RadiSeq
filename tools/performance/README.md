@@ -999,3 +999,23 @@ requested manifest settings. NGSNGS digests describe its own outputs.
 The two simulators use different models and emit different byte counts.
 Report both endpoints and use the paired times to assess sensitivity to the
 timing rule. A few diagnostic runs cannot establish a speed record.
+
+### Repeat Phase 14 on a second filesystem
+
+Identify an already mounted, writable data volume with at least 30 GB free
+for the sustained profile. Check the device and mount point yourself.
+The runner checks for a different filesystem device ID. Two partitions
+of one physical SSD can also have different IDs.
+
+```bash
+lsblk -o NAME,MODEL,SIZE,FSTYPE,FSAVAIL,MOUNTPOINTS
+python3 tools/performance/phase14.py --p12 integration-results/phase12-20261220-231450 \
+    --output-parent /path/to/existing/writable/directory
+```
+
+The new results directory, copied inputs and temporary FASTQs go to the
+selected volume. The executable builds beside the saved Phase 12 directory.
+The original results stay in place. The default without this option still
+runs the comparison on the original filesystem. Allow about 92 GB of total
+FASTQ writes for the default two rounds. A different host filesystem can
+change performance along with the drive.

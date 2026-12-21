@@ -151,7 +151,21 @@ def summarize(rows):
     return summary
 
 
-def run(root, suite, rounds, jobs):
+def destination(root, alternate, pairs):
+    parent = root.parent if alternate is None else alternate.resolve(strict=True)
+    if not parent.is_dir():
+        raise ValueError('Choose an existing output directory')
+    same = parent.stat().st_dev == root.stat().st_dev
+    if alternate is not None and same:
+        raise ValueError('Alternate destination is on the Phase 12 filesystem. Check its mount.')
+    if alternate is None and not same:
+        raise ValueError('Place Phase 12 and 14 on the same filesystem')
+    if shutil.disk_usage(parent).free < pairs*850 + 750_000_000:
+        raise ValueError('Insufficient free space for one pair of FASTQ files')
+    return parent
+
+
+def run(root, suite, rounds, jobs, alternate=None):
     sys.path.insert(0, str(suite))
     import adapters
     import bench
@@ -169,12 +183,11 @@ def run(root, suite, rounds, jobs):
     if bench.digest(root/'synthetic.fa') != meta['reference_sha256']:
         raise ValueError('Phase 12 reference changed')
     cfg = json.loads((suite/'tools.json').read_text())['ngsngs']
-    if shutil.disk_usage(root.parent).free < meta['pairs']*850 + 750_000_000:
-        raise ValueError('Insufficient free space for one pair of FASTQ files')
-    out = root.parent/datetime.now().strftime('phase14-%Y%m%d-%H%M%S-%f')
+    parent = destination(root, alternate, meta['pairs'])
+    out = parent/datetime.now().strftime('phase14-%Y%m%d-%H%M%S-%f')
     out.mkdir()
-    if out.stat().st_dev != root.stat().st_dev:
-        raise ValueError('Place Phase 12 and 14 on the same filesystem')
+    if out.stat().st_dev != parent.stat().st_dev:
+        raise ValueError('Unexpected output filesystem')
     # Keep the saved run immutable even if HTSlib wants to rebuild the FASTA index.
     for name in ('synthetic.fa', 'synthetic.fa.fai', 'fragments.txt'):
         shutil.copyfile(root/name, out/name)
@@ -182,7 +195,8 @@ def run(root, suite, rounds, jobs):
     print(f'{profile}   {len(cpus)} CPUs   paired rounds {rounds}   '
           f'~{meta["pairs"]*1440*rounds/1e9:.1f} GB FASTQ writes. Output {out}', flush=True)
     rows = []
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+    # The alternate filesystem need not permit executable files.
+    with tempfile.TemporaryDirectory(dir=root.parent if alternate else out) as tmp:
         exe = build(Path(tmp), jobs)
         dev = dict(exe=str(exe), version=CONTROL, data=str(ROOT/'radiSeqData'))
         specs = bench.check(dict(dev=dev, ngsngs=cfg), TOOLS)
@@ -190,6 +204,7 @@ def run(root, suite, rounds, jobs):
             raise ValueError('RadiSeq model inputs differ from Phase 12')
         suite_files = ('bench.py', 'adapters.py', 'audit.cpp', 'audit')
         bench.dump(out/'experiment.json', dict(source=str(root), tools=specs, orders=orders,
+                   output=str(out), output_device=out.stat().st_dev, source_device=root.stat().st_dev,
                    profile=profile, pairs=meta['pairs'], cpu_order=cpus, filesystem=filesystem(out),
                    reference_sha256=meta['reference_sha256'], memory=meta['options']['memory'],
                    suite={p: bench.digest(suite/p) for p in suite_files}))
@@ -213,6 +228,8 @@ if __name__ == '__main__':
     parser.add_argument('--p12', type=Path, help='Phase 12 results directory (default latest)')
     parser.add_argument('--suite', type=Path, default=Path.home()/'Downloads/RadiSeq-Bench')
     parser.add_argument('--rounds', type=int, default=2, help='Number of matched seed pairs')
+    parser.add_argument('--output-parent', type=Path,
+                        help='Existing writable directory on a different mounted filesystem')
     parser.add_argument('--jobs', type=int, default=5)
     args = parser.parse_args()
     if args.jobs < 1 or args.rounds < 1:
@@ -220,6 +237,6 @@ if __name__ == '__main__':
     if not all((args.suite/f).is_file() for f in ('bench.py', 'adapters.py', 'tools.json', 'audit.cpp')):
         parser.error('Set --suite to an installed RadiSeq-Bench v1.1 directory')
     try:
-        run(select(args.p12, 12, 'trials.csv'), args.suite.resolve(), args.rounds, args.jobs)
+        run(select(args.p12, 12, 'trials.csv'), args.suite.resolve(), args.rounds, args.jobs, args.output_parent)
     except (KeyError, OSError, RuntimeError, ValueError, sp.CalledProcessError) as exc:
         parser.error(str(exc))

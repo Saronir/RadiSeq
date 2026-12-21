@@ -1219,3 +1219,25 @@ Both smoke checks and all 12 quick processes passed the FASTQ audit.
 Every RadiSeq mate digest matched Phase 12. Tests cover timing boundaries,
 missing and invalid mates, sync failures, replay mismatches and paired
 summary accounting.
+
+### Ryzen 7 7700X · Phase 14 sustained 80× on the 1 TB Samsung 970 EVO Plus
+
+[Reported times](results/phase14-7700x-sustained.csv) from phase14-20261221-001423-149118.
+The two rounds used opposite orders, 16 logical CPUs, 32 million PE150
+pairs and no warmup. Both tools passed both audits. Both RadiSeq mate
+hashes matched Phase 12 in each round. Times are rounded independently.
+
+| Tool | Exit Mbp/s | Synced Mbp/s | Median extra s | FASTQ GB |
+|---|---:|---:|---:|---:|
+| RadiSeq | 703.64 | 703.30 | 0.0064 | 22.50 |
+| NGSNGS | 632.62 | 548.12 | 2.3393 | 23.56 |
+
+RadiSeq finished first in both rounds at both endpoints. Nearly all of
+the extra NGSNGS time was spent in the two file sync calls. The previous
+five-tool run gave a different exit ranking. Keep those results separate.
+Models and output sizes differ, and the comparison has only two seeds.
+
+Added an optional alternate filesystem for the Phase 14 workload. The
+local two-tool smoke replay to a separate tmpfs passed both audits and
+the saved RadiSeq hashes. This checked the runner only. The desktop
+990 EVO has yet to be measured. No simulator changes.

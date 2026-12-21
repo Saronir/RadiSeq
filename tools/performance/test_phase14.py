@@ -22,6 +22,16 @@ class CompletionTest(unittest.TestCase):
         for path in self.mates:
             path.write_bytes(b'example')
 
+    def test_destination(self):
+        self.assertEqual(phase14.destination(self.work, None, 2), self.work.parent)
+        with self.assertRaisesRegex(ValueError, 'Phase 12 filesystem'):
+            phase14.destination(self.work, self.out, 2)
+        with self.assertRaises(FileNotFoundError):
+            phase14.destination(self.work, self.out/'unmounted', 2)
+        with patch('phase14.shutil.disk_usage', return_value=Mock(free=1)):
+            with self.assertRaisesRegex(ValueError, 'Insufficient'):
+                phase14.destination(self.work, None, 2)
+
     def test_endpoints(self):
         calls = []
         def observe(fd):
