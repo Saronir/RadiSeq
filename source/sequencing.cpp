@@ -1,4 +1,6 @@
 #include "fastq_buffer.h"
+#include "fastq_writev.h"
+#include <array>
 #include "base_call.h"
 #include "sequencing.h"
 #include "run_integrity.h"
@@ -45,9 +47,11 @@ const char* radiseq::fastq_mode(NGSParameters& p) {
     // Fused, gzip and legacy worker configurations retain serial scheduling.
     const bool parallel_plain=budget>=5 && !p.get_induce_config().compress_output;
     const std::string_view mode=value ? value : (parallel_plain ? "finish" : "buffer");
-    if(mode!="buffer" && mode!="finish" && mode!="split")
-        throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish or split");
+    const bool vectors=mode=="fd" || mode=="batch";
+    if(mode!="buffer" && mode!="finish" && mode!="split" && !vectors)
+        throw std::invalid_argument("RADISEQ_FASTQ_MODE must be buffer, finish, split, fd or batch");
     if(!p.get_paired_end_sequencing() || budget==1 || mode=="buffer") return "buffer";
+    if(vectors) return parallel_plain ? (mode=="fd" ? "fd" : "batch") : "finish";
     // In fused mode the coordinator already owns dispatch and output.
     if(mode=="finish" || (budget>1 && budget<5)) return "finish";
     return "split";
@@ -74,9 +78,10 @@ public:
 class FastqWriter {
     gzFile file=nullptr;
     std::ofstream plain;
+    int raw=-1;
     std::string path,part;
 public:
-    explicit FastqWriter(const std::string& filename,int level,bool compress)
+    explicit FastqWriter(const std::string& filename,int level,bool compress,std::string_view mode)
         : path(filename) {
         std::string pattern=path+".part.XXXXXX";
         std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
@@ -88,11 +93,12 @@ public:
             if(!file){::close(fd);std::remove(part.c_str());throw std::runtime_error("Cannot open FASTQ: "+path);}
             gzbuffer(file,1024*1024);
         }else{
+            if(mode=="fd" || mode=="batch") { raw=fd; return; }
             ::close(fd);plain.open(part,std::ios::binary);
             if(!plain){std::remove(part.c_str());throw std::runtime_error("Cannot open FASTQ: "+path);}
         }
     }
-    ~FastqWriter(){if(file)gzclose(file);if(plain.is_open())plain.close();if(!part.empty())std::remove(part.c_str());}
+    ~FastqWriter(){if(raw>=0)::close(raw);if(file)gzclose(file);if(plain.is_open())plain.close();if(!part.empty())std::remove(part.c_str());}
     FastqWriter(const FastqWriter&)=delete;
     void write(std::string_view record){
         radiseq::check_interrupted();
@@ -102,7 +108,18 @@ public:
             const int written=gzwrite(file,record.data()+offset,n);if(written<=0)throw std::runtime_error("FASTQ compression/write failed");offset+=static_cast<std::size_t>(written);
         }
     }
+    void write_vectors(iovec* buffers,int count) {
+        radiseq::write_all_vectors(buffers,count,
+            [this](iovec* vec,int n){ return ::writev(raw,vec,n); },
+            []{radiseq::check_interrupted();});
+    }
     void seal(){
+        if(raw>=0) {
+            const int fd=raw;
+            raw=-1; // Never retry a failed close on a possibly recycled descriptor.
+            if(::close(fd)!=0) throw std::runtime_error("FASTQ close failed");
+            return;
+        }
         if(file){auto handle=file;file=nullptr;if(gzclose(handle)!=Z_OK)throw std::runtime_error("FASTQ close failed");}
         else{plain.close();if(!plain)throw std::runtime_error("FASTQ close failed");}
     }
@@ -424,13 +441,39 @@ public:
             try {
                 launch([&]{
                     std::map<Count,FastqBlock> pending;
+                    // Keep generation jobs and seed boundaries fixed. Only the
+                    // ordered writer retains these slots. Never wait for more
+                    // blocks than can be in flight, even with a single credit.
+                    constexpr std::size_t max_group=12;
+                    const bool vectors=output_mode=="fd" || output_mode=="batch";
+                    const auto limit=output_mode=="batch"
+                        ? std::clamp<std::size_t>(capacity/2,1,max_group) : 1;
+                    std::array<iovec,max_group> left,right;
+                    std::array<std::size_t,max_group> slots;
+                    std::size_t used=0;
+                    auto flush=[&] {
+                        if(!used) return true;
+                        out1.write_vectors(left.data(),static_cast<int>(used));
+                        out2->write_vectors(right.data(),static_cast<int>(used));
+                        for(std::size_t i=0;i<used;++i)
+                            if(!credits.push(slots[i])) return false;
+                        used=0;
+                        return true;
+                    };
                     auto emit=[&](const FastqBlock& ready) {
                         const auto& data=buffers[ready.slot];
-                        out1.write(data.r1.view());
-                        if(paired && !split) out2->write(data.r2.view());
                         generated+=ready.generated;
                         attempts+=ready.attempts;
-                        ++written;
+                        ++written; // next expected block, including buffered entries
+                        if(vectors) {
+                            const auto a=data.r1.view(), b=data.r2.view();
+                            left[used]={const_cast<char*>(a.data()),a.size()};
+                            right[used]={const_cast<char*>(b.data()),b.size()};
+                            slots[used++]=ready.slot;
+                            return used<limit || flush();
+                        }
+                        out1.write(data.r1.view());
+                        if(paired && !split) out2->write(data.r2.view());
                         // Once queued, this slot belongs to the coordinator.
                         return split ? mates.push(ready.slot) : credits.push(ready.slot);
                     };
@@ -447,6 +490,7 @@ public:
                         }
                     }
                     if (!failed.load() && !pending.empty()) throw std::runtime_error("Missing FASTQ block");
+                    if(!failed.load() && !flush()) return;
                     mates.close();
                 });
                 launch_workers();
@@ -526,9 +570,9 @@ void single_cell_sequencing(NGSParameters& p, const std::vector<std::string>& ce
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const std::string name = *p.get_output_fastq_filename_prefix() + "_" + std::to_string(i);
         const std::string base = *p.get_output_directory() + "/" + name;
-        FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
+        FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output,radiseq::fastq_mode(p));
         std::unique_ptr<FastqWriter> r2;
-        if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
+        if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output,radiseq::fastq_mode(p));
         std::cout << "\n Sequencing of cell " << i+1 << " is in progress\n";
         const Count count = engine.sequence_cell(cells[i], "", coverage, nullptr, r1, r2.get());
         engine.finish(r1,r2.get());
@@ -544,9 +588,9 @@ void bulk_cell_sequencing(NGSParameters& p, const std::vector<std::string>& cell
     SequencingEngine engine(p,genomes,pool);
     const auto allocations = allocate_bulk(p, cells, weights, reference_length, engine.reads_per_fragment());
     const std::string base = *p.get_output_directory() + "/" + *p.get_output_fastq_filename_prefix();
-    FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
+    FastqWriter r1(base + (p.get_induce_config().compress_output?"_R1.fastq.gz":"_R1.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output,radiseq::fastq_mode(p));
     std::unique_ptr<FastqWriter> r2;
-    if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output);
+    if (p.get_paired_end_sequencing()) r2 = std::make_unique<FastqWriter>(base + (p.get_induce_config().compress_output?"_R2.fastq.gz":"_R2.fastq"),p.get_pipeline_config().gzip_compression_level,p.get_induce_config().compress_output,radiseq::fastq_mode(p));
     for (std::size_t i = 0; i < cells.size(); ++i) {
         if (allocations[i].empty()){report_selected_cell_reads.push_back(0);continue;}
         const Count count = engine.sequence_cell(cells[i], cell_label(cells[i]) + "_cell" + std::to_string(i) + "_", 0, &allocations[i], r1, r2.get());
