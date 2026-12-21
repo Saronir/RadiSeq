@@ -621,3 +621,9 @@ experiment metadata alongside any publication results.
 [Reported trial rates](results/phase6-7700x-paired.csv) include round zero
 for provenance. Regenerate the paired figure from the repository root
 with `python3 tools/performance/plot_7700x.py` using Matplotlib.
+
+## Phase 7a — shared reference scan
+
+Standalone layout and identity now share one streaming FASTA metadata and
+raw SHA-256 pass. Keep both identifier checks, all copy orders and the
+independent SDD length checks. The path API remains available for INDUCE.

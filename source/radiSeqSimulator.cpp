@@ -70,11 +70,15 @@ int main(int argc, char* argv[]) try {
 
     //-------------- Stage 2: Reading all the SDD files -----------------//
     NGSsdd SDDdata;                                                                                             // Initializing SDDdata of the class NGSsdd
+    radiseq::ReferenceScan scan;
     const bool from_sdd=!parameters.get_sddfile_path().empty();
     if(from_sdd) {
         std::cout<<"\n ----- Initiating SDD file processing ----- "<<std::endl;
         SDDdata.process_sddfile(SDDdata, parameters);
-    } else SDDdata.initialize_reference_layout(parameters);
+    } else {
+        scan=radiseq::scan_reference(*parameters.get_reference_genome(),true);
+        SDDdata.initialize_reference_layout(parameters,scan.records);
+    }
     parameters.finalize_simulation_mode(SDDdata.get_num_of_exposures(),SDDdata.get_num_chrom(),SDDdata.get_chrom_mapping(),from_sdd);
     std::cout<<"\nResolved simulation configuration\n"<<parameters.resolved_mode_summary()<<std::endl;
 
@@ -142,7 +146,8 @@ int main(int argc, char* argv[]) try {
         radiseq::run_induce_seq(parameters,SDDdata,pool,tempFolderPath,user_parameter_file);
         commit_run();return EXIT_SUCCESS;
     }
-    const auto identity=radiseq::reference_identity(*parameters.get_reference_genome(),SDDdata.get_num_chrom(),SDDdata.get_chrom_mapping(),
+    if(from_sdd) scan=radiseq::scan_reference(*parameters.get_reference_genome());
+    const auto identity=radiseq::reference_identity(scan,SDDdata.get_num_chrom(),SDDdata.get_chrom_mapping(),
         from_sdd?2:parameters.get_simulation_mode().unpaired_chromosomes,from_sdd&&!parameters.exact_reference_lengths());
     const auto actual_lengths=radiseq::reference_lengths(identity);
     radiseq::validate_reference_lengths(*SDDdata.get_chrom_size_bp(),actual_lengths,

@@ -52,22 +52,32 @@ std::string sha256_file(const std::string& path){
     if(!in.eof()||in.bad())throw std::runtime_error("Input hash read failed: "+path);
     return digest.finish();
 }
-Json reference_identity(const std::string& path,int count,int mapping,int unpaired,bool allow_extra){
-    if(count<1||mapping<0||mapping>2||unpaired<0||(mapping&&((count-unpaired)<2||(count-unpaired)%2)))throw std::runtime_error("Invalid reference layout");
-    if(!mapping)unpaired=0;
-    const auto paired=mapping?(count-unpaired)/2:count;
-    const auto needed=static_cast<std::size_t>(paired+unpaired);
+ReferenceScan scan_reference(const std::string& path,bool standalone){
     // Hash and parse the same stream. Bound memory even for unwrapped FASTA.
     std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot read reference FASTA: "+path);
     Digest digest;std::vector<char> buf(1<<20);std::vector<std::pair<std::string,long>> records;
     std::set<std::string> ids;bool line_start=true,header=false,token_done=false;std::string id;
-    auto end_header=[&]{if(id.empty()||!ids.insert(id).second)throw std::runtime_error("Empty or duplicate FASTA identifier: "+id);records.emplace_back(id,0);header=false;};
+    // The standalone layout also checks uniqueness using space, tab and CR
+    // as delimiters. Identity accepts vertical tab and form feed as well.
+    std::set<std::string> layout_ids;
+    std::string layout_id;
+    bool layout_done=false;
+    auto end_header=[&]{
+        if(standalone && !layout_ids.insert(layout_id).second)
+            throw std::runtime_error("Duplicate FASTA identifier: "+layout_id);
+        layout_id.clear();
+        layout_done=false;
+        if(id.empty()||!ids.insert(id).second)throw std::runtime_error("Empty or duplicate FASTA identifier: "+id);records.emplace_back(id,0);header=false;};
     while(in){check_interrupted();in.read(buf.data(),buf.size());const auto n=static_cast<std::size_t>(in.gcount());if(n)digest.update(buf.data(),n);
         for(std::size_t i=0;i<n;++i){const unsigned char c=buf[i];
             if(c=='\n'){if(header)end_header();line_start=true;continue;}
             if(line_start&&c=='>'){if(!records.empty()&&!records.back().second)throw std::runtime_error("Empty FASTA record");header=true;token_done=false;id.clear();line_start=false;continue;}
             line_start=false;
             const bool space=c==' '||c=='\t'||c=='\r'||c=='\v'||c=='\f';
+            if(header && standalone && !layout_done){
+                if(c==' '||c=='\t'||c=='\r')layout_done=!layout_id.empty();
+                else layout_id+=static_cast<char>(c);
+            }
             if(header){if(space){if(!id.empty())token_done=true;}else if(!token_done){if(id.size()>=65536)throw std::runtime_error("FASTA identifier too long");id+=static_cast<char>(c);}continue;}
             if(space)continue;
             if(records.empty()||!((c>='A'&&c<='Z')||(c>='a'&&c<='z')))throw std::runtime_error("Malformed reference FASTA sequence");
@@ -76,6 +86,18 @@ Json reference_identity(const std::string& path,int count,int mapping,int unpair
     }
     if(in.bad()||!in.eof())throw std::runtime_error("Reference read failed: "+path);
     if(header)end_header();
+    if(records.empty()||!records.back().second)throw std::runtime_error("Reference FASTA chromosome count mismatch or empty record");
+    return {std::move(records),digest.finish()};
+}
+Json reference_identity(const std::string& path,int count,int mapping,int unpaired,bool allow_extra){
+    return reference_identity(scan_reference(path),count,mapping,unpaired,allow_extra);
+}
+Json reference_identity(const ReferenceScan& scan,int count,int mapping,int unpaired,bool allow_extra){
+    if(count<1||mapping<0||mapping>2||unpaired<0||(mapping&&((count-unpaired)<2||(count-unpaired)%2)))throw std::runtime_error("Invalid reference layout");
+    if(!mapping)unpaired=0;
+    const auto paired=mapping?(count-unpaired)/2:count;
+    const auto needed=static_cast<std::size_t>(paired+unpaired);
+    const auto& records=scan.records;
     if(records.empty()||!records.back().second||records.size()<needed||(!allow_extra&&records.size()!=needed))throw std::runtime_error("Reference FASTA chromosome count mismatch or empty record");
     if(records.size()>needed)std::cerr<<"WARNING: SDD layout uses first "<<needed<<" of "<<records.size()<<" FASTA records; remaining contigs excluded\n";
     Json copies=Json::array();auto add=[&](std::size_t i){copies.push_back({{"source_id",records.at(i).first},{"source_index",i},{"length",records.at(i).second}});};
@@ -83,7 +105,7 @@ Json reference_identity(const std::string& path,int count,int mapping,int unpair
     else if(mapping==2)for(int c=0;c<2;++c)for(int i=0;i<paired;++i)add(i);
     else for(int i=0;i<paired;++i)add(i);
     for(int i=0;i<unpaired;++i)add(paired+i);
-    return {{"schema_version",1},{"reference_sha256",digest.finish()},{"mapping",mapping},{"unpaired_chromosomes",unpaired},{"source_record_count",records.size()},{"chromosome_copies",copies}};
+    return {{"schema_version",1},{"reference_sha256",scan.sha256},{"mapping",mapping},{"unpaired_chromosomes",unpaired},{"source_record_count",records.size()},{"chromosome_copies",copies}};
 }
 std::vector<long> reference_lengths(const Json& identity){std::vector<long> sizes;for(const auto& r:identity.at("chromosome_copies")){const auto len=r.at("length").get<long>();if(len<1)throw std::runtime_error("Invalid reference identity length");sizes.push_back(len);}return sizes;}
 void validate_reference_lengths(const std::vector<long>& model,const std::vector<long>& actual,double tolerance,bool exact){
