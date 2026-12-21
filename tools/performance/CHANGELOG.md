@@ -20,3 +20,9 @@ Base revision `cfd7a2c3a839642b575427012d50453721ff1394` on `radiseq-3.0-dev`.
 - Refill per-worker, per-mate strings from the immutable segment. Swap the
   reverse complement with a separate reusable buffer. Keep the original
   template bounds, orientation decisions, artifacts and indel processing.
+
+## Phase 2c · Reuse read identifiers
+
+- Build the shared chromosome and segment prefix once per job. Append the
+  decimal fragment index with C++17 to_chars using a buffer large enough
+  for any signed fragment count. Keep mate suffixes and record order unchanged.

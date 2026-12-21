@@ -9,6 +9,7 @@
 #include "segment_byte_budget.h"
 #include "fasta_record_view.h"
 #include "bulk_allocation.h"
+#include <charconv>
 #include <chrono>
 #include "segment_context.h"
 #include "fileio.h"
@@ -246,6 +247,11 @@ public:
             FastqBlock block; block.block=job.block;
             const auto estimate=static_cast<std::size_t>(job.count)*(2ULL*p.get_read_length()+96ULL);
             block.r1.reserve(estimate); if (paired) block.r2.reserve(estimate);
+            // Every fragment in a block shares the same chromosome label.
+            std::string id = job.context->chromosome_id + "_read";
+            const auto prefix_size = id.size();
+            char digits[std::numeric_limits<Count>::digits10 + 2];
+            id.reserve(prefix_size + sizeof digits);
             for (Count i=0;i<job.count && !failed.load();++i) {
                 if((i&255)==0)radiseq::check_interrupted();
                 bool success=false;
@@ -259,7 +265,9 @@ public:
                         throw std::runtime_error("Fragment retry limit exhausted: "+job.context->chromosome_id);
                     continue;
                 }
-                const std::string id=job.context->chromosome_id+"_read"+std::to_string(job.first+i);
+                const auto number = std::to_chars(digits, digits + sizeof digits, job.first + i);
+                id.resize(prefix_size);
+                id.append(digits, number.ptr);
                 append_fastq_record(block.r1,r1,id,1,paired,worker,quality);
                 if (paired) append_fastq_record(block.r2,r2,id,2,true,worker,quality);
                 ++block.generated;
