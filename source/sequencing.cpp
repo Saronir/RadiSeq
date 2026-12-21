@@ -114,7 +114,13 @@ void append_fastq_record(std::string& record, ART& read, const std::string& id, 
     record += '@'; record += id;
     if (paired) { record += '/'; record += static_cast<char>('0'+mate); }
     record += '\n'; record += sequence; record += "\n+\n";
-    for (short q : quality) record += static_cast<char>(q + 33);
+    // One resize keeps the destination stable throughout the Phred+33 loop.
+    const auto offset = record.size();
+    const auto n = quality.size();
+    record.resize(offset + n);
+    char* const dst = record.data() + offset;
+    const short* const src = quality.data();
+    for (std::size_t i = 0; i < n; ++i) dst[i] = static_cast<char>(src[i] + 33);
     record += '\n';
 }
 

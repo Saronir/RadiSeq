@@ -9,3 +9,8 @@ Base revision `cfd7a2c3a839642b575427012d50453721ff1394` on `radiseq-3.0-dev`.
 - Disable floating-point contraction for native builds. Keep RNG algorithms,
   seed assignment and probability tables unchanged.
 - Use gprof only for attribution. Exclude instrumentation from throughput results.
+
+## Phase 2a · FASTQ quality encoding
+
+- Capture the quality length, grow each destination once and convert contiguous
+  Phred scores to ASCII in place. Preserve one newline per FASTQ record.
