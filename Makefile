@@ -47,3 +47,11 @@ quality-benchmark: $(OBJDIR)/quality_benchmark
 $(OBJDIR)/quality_sampler_test $(OBJDIR)/quality_benchmark: $(OBJDIR)/%: tests/%.cpp $(LIBOBJECTS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(LIBOBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
 -include $(OBJDIR)/quality_sampler_test.d $(OBJDIR)/quality_benchmark.d
+
+.PHONY: test-reverse-complement
+test: test-reverse-complement
+test-reverse-complement: $(OBJDIR)/reverse_complement_test
+	./$(OBJDIR)/reverse_complement_test
+$(OBJDIR)/reverse_complement_test: tests/reverse_complement_test.cpp $(OBJDIR)/reverse_complement.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(OBJDIR)/reverse_complement.o $(LDFLAGS) -o $@
+-include $(OBJDIR)/reverse_complement_test.d

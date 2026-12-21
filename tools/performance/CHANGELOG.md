@@ -172,3 +172,12 @@ sampler fixed for the reverse-complement experiment.
   transformation. Overlap the last vector without double counting.
 - Pin the phase 3 executable for the control and preserve the earlier
   phase 3 experiment by forcing scalar reverse complementation there.
+
+### Phase 4 validation workflow
+
+- Check independent nucleotide and count oracles, unaligned slices, 256
+  possible input bytes, every length 0–513, a long uneven sequence, output
+  canaries and Linux guard pages. Test both counted and uncounted operations.
+- Add phase4.sh to build the exact phase 3 control and current candidate,
+  check replay, compare FASTQs for each seed, and separately time the
+  public function on reads and on longer inputs with reference statistics.
