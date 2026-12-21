@@ -1,3 +1,4 @@
+#include "reverse_complement.h"
 #include "mutationfile_handler.h"
 #include "fastafile_handler.h"
 #include "fileio.h"
@@ -320,20 +321,12 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
 // the third optional argument is specified. 
 //--------------------------------------------------------------------------------------------
 double getReverseComplementarySeq(const std::string& chromSeq, std::string& revComp_chromSeq, int GC_binSize, std::size_t* known_bases){
+    const auto& kernel = radiseq::rc::active();
+    const auto transform = (known_bases || GC_binSize > 0) ? kernel.count : kernel.transform;
     revComp_chromSeq.resize(chromSeq.size());
-    std::size_t gc=0, known=0;
-    for (std::size_t i=0;i<chromSeq.size();++i) {
-        const auto k=chromSeq.size()-i-1;
-        switch(chromSeq[i]) {
-            case 'A': revComp_chromSeq[k]='T'; ++known; break;
-            case 'T': revComp_chromSeq[k]='A'; ++known; break;
-            case 'C': revComp_chromSeq[k]='G'; ++known; ++gc; break;
-            case 'G': revComp_chromSeq[k]='C'; ++known; ++gc; break;
-            default: revComp_chromSeq[k]='N'; break;
-        }
-    }
-    if (known_bases) *known_bases=known;
-    return GC_binSize>0 && known ? static_cast<double>(gc)/known : 0.0;
+    const auto counts = transform(chromSeq.data(), revComp_chromSeq.data(), chromSeq.size());
+    if (known_bases) *known_bases = counts.known;
+    return GC_binSize > 0 && counts.known ? static_cast<double>(counts.gc)/counts.known : 0.0;
 }
 
 //--------------------------------------------------------------------------------------------
@@ -1872,18 +1865,7 @@ std::string generateDNA(int n) { //generate random string for insertions
 
 std::string reverseComplement(const std::string& dna) { //generate rev-comp of a string
     std::string result;
-    result.reserve(dna.size()); // avoid reallocations
-
-    for (auto it = dna.rbegin(); it != dna.rend(); ++it) {
-        switch (*it) {
-            case 'A': result += 'T'; break;
-            case 'T': result += 'A'; break;
-            case 'C': result += 'G'; break;
-            case 'G': result += 'C'; break;
-            default:  result += 'N'; 
-        }
-    }
-
+    getReverseComplementarySeq(dna, result);
     return result;
 }
 

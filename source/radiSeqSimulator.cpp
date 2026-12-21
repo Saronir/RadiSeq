@@ -1,3 +1,4 @@
+#include "reverse_complement.h"
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
@@ -115,6 +116,7 @@ int main(int argc, char* argv[]) try {
     manifest["model_chromosome_lengths"]=*SDDdata.get_chrom_size_bp();
     manifest["reference_length_policy"]=parameters.exact_reference_lengths()?"exact":"tolerance";
     manifest["reference_length_tolerance_percent"]=parameters.get_max_acceptable_seq_length_difference();
+    manifest["reverse_complement"]=radiseq::rc::active().name;
     manifest["build_version"]="3.0-release-safety-candidate";
     const std::string executable=std::filesystem::is_regular_file("/proc/self/exe")?"/proc/self/exe":argv[0];
     if(std::filesystem::is_regular_file(executable))manifest["executable_sha256"]=radiseq::sha256_file(executable);

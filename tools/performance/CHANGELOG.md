@@ -157,3 +157,18 @@ R1 checksum and rejected explicit AVX2. Invalid settings were rejected.
 The complete phase3.sh workflow passed a separate one-repeat smoke check
 in a fresh worktree. Both rebuilt executable digests matched this study.
 Smoke timings are excluded from the performance results.
+
+## Phase 4 · Reverse complementation
+
+User-reported Ryzen 7 7700X phase 3 measurements on the desktop benchmark
+were 334.64 Mbp/s for binary search, 414.87 for AVX2 (+23.97%) and
+416.10 for Walker alias (+24.34%). Keep the replay-compatible AVX2 quality
+sampler fixed for the reverse-complement experiment.
+
+- Add runtime scalar, 32-byte AVX2 and 64-byte AVX-512F/BW paths. Record
+  the selected path in the manifest. Check full input bytes after the
+  low-nibble shuffle so only uppercase A, C, G and T count as known.
+- Keep reference GC and known-base counts separate from the read-only
+  transformation. Overlap the last vector without double counting.
+- Pin the phase 3 executable for the control and preserve the earlier
+  phase 3 experiment by forcing scalar reverse complementation there.
