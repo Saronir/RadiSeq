@@ -16,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[2]
 PHASE6 = dict(phase5='avx2', load='avx2', direct='avx2', buckets='indexed', tickets='indexed')
 PHASE7 = dict.fromkeys(('phase6','scan','fast','template'), 'indexed')
 PHASE8 = dict(phase7='indexed', simd256='simd256', simd512='simd512')
-SAMPLERS = {**PHASE6, **PHASE7, **PHASE8}
+PHASE9 = dict.fromkeys(('phase8','buffer','finish','split'), 'indexed')
+SAMPLERS = {**PHASE6, **PHASE7, **PHASE8, **PHASE9}
 ERROR_METHOD = os.environ.get('P6_BASE_CALL','avx2')
 
 
 def phase6_env(env, name):
+    if name in PHASE9:
+        env['RADISEQ_FASTQ_MODE'] = 'buffer' if name == 'phase8' else name
     env.update(RADISEQ_QUALITY_SAMPLER=SAMPLERS[name], RADISEQ_REVERSE_COMPLEMENT='avx2',
                RADISEQ_BASE_CALL=ERROR_METHOD)
 
@@ -30,6 +33,18 @@ def check_phase6(manifest, name):
             manifest.get('reverse_complement') != 'avx2' or
             manifest.get('base_call_method') != ERROR_METHOD):
         raise ValueError(f'Unexpected configuration for {name}')
+
+
+def check_output_mode(manifest, name, paired, cpus):
+    expected = name
+    if name == 'phase8':
+        expected = None
+    elif not paired or cpus == 1:
+        expected = 'buffer'
+    elif name == 'split' and cpus < 5:
+        expected = 'finish'
+    if manifest.get('fastq_mode') != expected:
+        raise ValueError(f'Unexpected output mode for {name} at {cpus} CPUs')
 
 
 def check_identity(manifest, identities, digest):
@@ -51,6 +66,7 @@ def main():
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--phase9', action='store_true')
     comparison.add_argument('--phase8', action='store_true')
     comparison.add_argument('--phase7', action='store_true')
     comparison.add_argument('--phase6', action='store_true')
@@ -63,8 +79,8 @@ def main():
     stages = ('binary','avx2','alias') if args.samplers else STAGES
     if args.reverse:
         stages = ('scalar','avx2','avx512')
-    if args.phase6 or args.phase7 or args.phase8:
-        methods = PHASE8 if args.phase8 else PHASE7 if args.phase7 else PHASE6
+    if args.phase6 or args.phase7 or args.phase8 or args.phase9:
+        methods = PHASE9 if args.phase9 else PHASE8 if args.phase8 else PHASE7 if args.phase7 else PHASE6
         stages = tuple(methods)
         identities = {}
     if args.errors:
@@ -108,14 +124,25 @@ def main():
     if args.errors:
         meta.update(quality_sampler='avx2', reverse_complement='avx2',
                     phase4_baseline='26eae2938217da80de65be91fc1f472fffd5c6d3')
-    if args.phase6 or args.phase7 or args.phase8:
+    if args.phase6 or args.phase7 or args.phase8 or args.phase9:
         meta.update(quality_samplers=methods, reverse_complement='avx2', base_call_method=ERROR_METHOD,
                     order_seed=83)
+    if args.phase9:
+        meta['fastq_modes'] = {s: ('legacy' if s == 'phase8' else s) for s in stages}
     order = random.Random(83)
     schedule = []
     rotations = []
     for rep in range(args.repeats+1):
-        if args.phase8 and rep:
+        if args.phase9 and rep:
+            # Each configuration occupies each position once. Each ordered
+            # pair of neighbors appears once within four complete rounds.
+            if not rotations:
+                labels = list(stages)
+                order.shuffle(labels)
+                rotations = [[labels[(k+j)%4] for j in (0,1,3,2)] for k in range(4)]
+                order.shuffle(rotations)
+            block = rotations.pop()
+        elif args.phase8 and rep:
             if not rotations:
                 rotations = list(permutations(stages))
                 order.shuffle(rotations)
@@ -147,7 +174,7 @@ def main():
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar' if name=='phase4' else name
             else:
                 os.environ['RADISEQ_BASE_CALL'] = 'scalar'
-            if args.phase6 or args.phase7 or args.phase8:
+            if args.phase6 or args.phase7 or args.phase8 or args.phase9:
                 phase6_env(os.environ, name)
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
@@ -171,10 +198,12 @@ def main():
                 if (manifest['quality_sampler'] != 'avx2' or manifest['reverse_complement'] != 'avx2'
                         or manifest.get('base_call_method','phase4') != name):
                     raise RuntimeError(f'{folder}: unexpected method')
-            if args.phase6 or args.phase7 or args.phase8:
+            if args.phase6 or args.phase7 or args.phase8 or args.phase9:
                 manifest = json.loads((folder/'simulation_manifest.json').read_text())
                 check_phase6(manifest, name)
-                if args.phase7 or args.phase8:
+                if args.phase9:
+                    check_output_mode(manifest, name, True, args.cpus)
+                if args.phase7 or args.phase8 or args.phase9:
                     check_identity(manifest, identities, meta['reference_sha256'])
             if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')

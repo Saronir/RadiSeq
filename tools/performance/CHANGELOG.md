@@ -806,10 +806,63 @@ The ordered writer can send a ready block without inserting it into a map.
 
 ### Paired output scheduling
 
-The default `buffer` mode writes and seals both mates serially. The
+The `buffer` mode writes and seals both mates serially. The
 `finish` option overlaps stream closing on the coordinator and a free pool
 worker. Both closes must succeed before publishing either mate. The
 `split` option also overlaps R1 and R2 writes. The coordinator drains
 a bounded FIFO in R1 order and returns each credit only after R2 succeeds.
 No additional threads are created. Preserve staged output, exclusive link
 publication, final synchronization and interruption checks.
+
+### Phase 9 results · shared AMD EPYC 9V74 host
+
+The quick profile generated 1 million PE150 pairs per trial on a 30 Mb
+synthetic reference at 10×. GCC 14.2 native LTO, 8 logical CPUs, 96 MiB
+segment memory, 4,096 fragments per job, plain FASTQ, indexed quality,
+AVX2 reverse complement and AVX-512 base calls were fixed. The baseline
+was `0545fb1`. All three experimental modes were selected explicitly on
+the same candidate binary at `2941e06`. One warmup per configuration was
+excluded. Eight measured rounds used two balanced four-round orders.
+
+| Mode | Median Mbp/s | Range | vs phase 8 | Wall ms | Paired ms saved | Wins | CPU s | RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| phase8 | 273.27 | 214.85–340.45 | — | 1098.74 | — | — | 3.288 | 114.2 |
+| buffer | 266.45 | 205.08–298.61 | −2.50% | 1126.57 | −65.54 | 1/8 | 3.351 | 111.7 |
+| finish | 275.33 | 222.34–311.61 | +0.75% | 1091.53 | −42.40 | 3/8 | 3.214 | 112.3 |
+| split | 287.88 | 240.41–370.42 | +5.34% | 1046.84 | +56.34 | 5/8 | 3.534 | 111.5 |
+
+Paired savings are the median of baseline minus candidate wall time
+within each round. The other columns summarize their own distributions.
+The split writer showed the highest median throughput at increased CPU
+cost. The ranges overlap and five wins in eight rounds provide limited
+evidence. The serial buffer change alone slowed this workload. Storage
+and filesystem behavior may change these rankings on the 7700X.
+
+The performance branch now provisionally selects split for uncompressed
+paired output with an explicit total budget of at least five. All other
+cases use buffer by default. This selection was made after the sweep.
+The runner continues to pin the exact binaries and explicit modes tested
+above. The normal quality sampler remains indexed.
+
+### Phase 9 validation
+
+- All 36 runs matched on ordered reference identity and both FASTQ
+  hashes per seed. The independent audit also checked CPU allocation,
+  executable hashes, pair counts, quality summaries, GC, file bytes
+  and the balance of each four-round schedule.
+- All 48 combinations of build, mode and thread budget passed exact
+  replay. All three output modes passed simulation mode, mutation
+  replay, release safety and INDUCE integration checks.
+- The packed-record test compared 256 blocks against independently
+  assembled text, including empty and reused blocks, long identifiers
+  and changing capacities. AddressSanitizer and UndefinedBehaviorSanitizer
+  passed on this test with leak detection disabled.
+- Stress checks exercised a single in-flight block, one-slot queues,
+  fused scheduling, ordered and unordered mates, plain and gzip output.
+  Per-process file limits forced plain write and gzip close failures.
+  Each run aborted without a stale lock, staging directory, published
+  FASTQ or completion manifest, and preserved an unrelated sentinel.
+- The final default was checked against phase 8 at budgets 1, 4, 5, 8
+  and 16, including gzip and single-end exceptions.
+
+[Raw trials](results/phase9-trials.csv) · [Summary](results/phase9-summary.csv)

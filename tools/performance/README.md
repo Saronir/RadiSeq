@@ -547,3 +547,77 @@ For a smaller run use `PROFILE=quick CPUS=8 bash tools/performance/phase8.sh`.
 The full comparison requires AVX2, POPCNT and AVX-512F/BW. It runs only
 RadiSeq. Keep the standard workload for comparisons with the 805.27 Mbp/s
 Ryzen result.
+
+## Phase 9 · Paired FASTQ output
+
+Run from the repository root on the Ryzen 7 7700X using the existing
+RadiSeq-Bench v1.1 installation. The experiment uses RadiSeq only.
+
+```bash
+bash tools/performance/phase9.sh
+```
+
+### Configurations
+
+| Stage | Packing | Mate writes | File closing |
+|---|---|---|---|
+| phase8 | Per-job strings | Serial | Serial |
+| buffer | Reusable slots | Serial | Serial |
+| finish | Reusable slots | Serial | Overlapped |
+| split | Reusable slots | Overlapped | Overlapped |
+
+The baseline uses phase 8 at `0545fb1` with the default indexed quality
+sampler. The other three rows use one executable at `2941e06` with
+different `RADISEQ_FASTQ_MODE` values. Seeing the same path for all three
+is expected. Check `fastq_mode` in each new simulation manifest. The script
+verifies it along with indexed quality, AVX2 reverse complement, AVX-512
+base calls, reference identity, counts and exact FASTQ hashes. Quality
+sampling remains fixed throughout this comparison.
+
+This performance branch provisionally defaults to `split` for plain paired
+output with an explicit total thread budget of at least five. Other settings
+default to serial `buffer` scheduling. The pinned trial modes are explicit
+and independent of this choice. To force the split writer on an ordinary
+native LTO build, run
+
+```bash
+make -f Makefile.native PERF=lto -j6 all
+RADISEQ_FASTQ_MODE=split ./objects-native/lto/RadiSeq Parameters.txt
+```
+
+Single-end output or a total budget of one uses serial output. At two to
+four threads the fused coordinator already handles dispatch, so a split
+request uses `finish`. At five or more, or with the legacy worker setting,
+the existing coordinator can consume R2 in the same block order as R1.
+The pool size stays fixed. Both streams close successfully before the
+first file is published. Normal completion still requires final output
+synchronization and the manifest. INDUCE uses its own output path.
+
+The number of reusable slots follows the existing in-flight limit. Each
+slot retains its largest allocated capacity until the cell finishes.
+The segment budget covers sequence contexts separately. The split path
+sends only slot IDs to the coordinator and returns each slot after the
+second mate write. Both gzip and plain FASTQ follow the same rules.
+
+### Benchmark design
+
+The default run uses 16 logical CPUs, 96 MiB segment memory, 4,096 fragments
+per job, automatic in-flight limits, a 120 Mb reference at 20× and eight
+million PE150 pairs per trial. Four warmups and 16 timed runs write about
+112 GB of plain FASTQ in total. One trial is retained at a time during
+validation. Allow at least 10 GB free on the filesystem used for phase 8.
+
+Within each group of four timed rounds, every configuration runs once
+in each position and immediately follows every other configuration once.
+Each round uses a shared seed. For a longer standard comparison, use
+`REPEATS=8 bash tools/performance/phase9.sh`. For the local test profile use
+`CPUS=8 PROFILE=quick REPEATS=8 bash tools/performance/phase9.sh`.
+
+Read `summary.csv` for throughput medians, ranges and percentage differences.
+The final table also shows same-seed wall differences, wins, CPU seconds,
+peak RSS and emitted FASTQ GB/s. The latter uses both mate file sizes and
+the full process wall time. It includes headers, qualities and delimiters.
+Mbp/s counts sequence bases only. Repeat the table with
+`python3 tools/performance/phase9_summary.py DIRECTORY`. The runner keeps
+individual logs, manifests, hashes and trial measurements, then removes
+its temporary builds.

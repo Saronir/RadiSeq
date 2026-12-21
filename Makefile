@@ -66,3 +66,11 @@ $(OBJDIR)/base_call_test: tests/base_call_test.cpp $(OBJDIR)/base_call.o
 $(OBJDIR)/base_call_benchmark: tests/base_call_benchmark.cpp $(OBJDIR)/base_call.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(OBJDIR)/base_call.o $(LDFLAGS) -o $@
 -include $(OBJDIR)/base_call_benchmark.d
+
+.PHONY: test-fastq-buffer
+test: test-fastq-buffer
+test-fastq-buffer: $(OBJDIR)/fastq_buffer_test
+	./$(OBJDIR)/fastq_buffer_test
+$(OBJDIR)/fastq_buffer_test: tests/fastq_buffer_test.cpp include/fastq_buffer.h
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LDFLAGS) -o $@
