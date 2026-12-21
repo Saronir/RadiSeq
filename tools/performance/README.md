@@ -65,6 +65,26 @@ for comparisons because the old suite's own run.sh still defaults to all eight.
 The suite plots this candidate under the existing RadiSeq dev label.
 Different simulator error models and package build flags limit comparisons.
 
+### Compare RadiSeq and NGSNGS on the same storage
+
+```bash
+RADISEQ_BASE_CALL=avx512 python3 tools/performance/fast_five.py --head-to-head --repeats 6 --out integration-results/paired-$(date +%Y%m%d-%H%M%S)
+```
+
+This uses the production checkout and the existing NGSNGS installation.
+The experimental writeback code is absent. The command above keeps the
+7700X phase 6 error path, 16 logical CPUs, 96 MiB RadiSeq segment budget,
+120 Mb at 20× and plain PE150. One warmup per tool precedes six timed
+rounds. Order seed 84 in RadiSeq-Bench v1.1 gives each tool three starts
+in first position for this schedule. Verify the order in experiment.json.
+
+Use the same output filesystem for both tools. Compare per-round wall
+times and fastq_bytes in trials.csv alongside the audits in quality.csv.
+The timer ends at process exit. RadiSeq synchronizes its outputs during
+commit. The harness does not impose a common synchronization policy or
+equal FASTQ byte counts. This measures end-to-end behavior for the selected
+configurations. It cannot establish equivalent error models or durability.
+
 ## Build and profile the current checkout
 
 ```bash

@@ -21,13 +21,19 @@ def main():
     p.add_argument('--repeats', type=int, default=3)
     p.add_argument('--memory', type=int, default=96)
     p.add_argument('--jobs', type=int, default=6)
+    p.add_argument('--head-to-head', action='store_true',
+                   help='Run only the fresh RadiSeq build and NGSNGS')
     a = p.parse_args()
+    tools = ('dev','ngsngs') if a.head_to_head else TOOLS
+    # With one CPU ceiling and one warmup, seed 84 alternates the
+    # first simulator over six measured rounds in the v1.1 scheduler.
+    order = ['--order-seed','84'] if a.head_to_head else []
     suite = a.suite.resolve()
     out = a.out.resolve()
     if out.exists() or a.jobs < 1 or a.repeats < 1:
         p.error('Use a fresh output path and positive jobs and repeats')
     specs = json.loads((suite/'tools.json').read_text())
-    cfg = {name: specs[name] for name in TOOLS if name != 'dev'}
+    cfg = {name: specs[name] for name in tools if name != 'dev'}
     subprocess.run(['make','-B','-f','Makefile.native','-j',str(a.jobs),
                     'CXX=g++','PERF='+a.variant,'all'], cwd=ROOT, check=True)
     revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=ROOT, text=True).strip()
@@ -42,7 +48,7 @@ def main():
         for f in ('packages.txt', 'packages-bbmap.txt'):
             if (suite/f).exists():
                 shutil.copyfile(suite/f, config.parent/f)
-        subprocess.run(['bash', 'run.sh', '--config', str(config), '--tools', ','.join(TOOLS),
+        subprocess.run(['bash', 'run.sh', '--config', str(config), '--tools', ','.join(tools), *order,
                         '--profile', a.profile, '--cpus', a.cpus, '--warmups', '1',
                         '--repeats', str(a.repeats), '--memory', str(a.memory),
                         '--out', str(out)], cwd=suite, check=True)

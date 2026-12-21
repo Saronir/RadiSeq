@@ -547,3 +547,48 @@ alone does not justify enabling this by default. The 7700X writeback
 comparison remains unmeasured.
 
 [Matched diagnostic runs](results/phase6-writeback-quick.csv)
+
+### Ryzen 7 7700X · 32 MiB writeback decision
+
+The user ran the instrumented phase 6 comparison on the standard workload.
+All 12 runs matched both expected FASTQ hashes. Warmups were 3.556 s for
+writeback and 4.546 s for plain and are excluded. Times below use the
+reported per-round precision.
+
+| Round | Plain s | Writeback s | Saved ms |
+|---|---:|---:|---:|
+| 1 | 4.127 | 4.327 | −200 |
+| 2 | 4.173 | 3.970 | 203 |
+| 3 | 4.412 | 4.326 | 86 |
+| 4 | 4.509 | 4.371 | 138 |
+| 5 | 4.490 | 4.337 | 153 |
+
+| Median | Plain | Writeback |
+|---|---:|---:|
+| Wall ms | 4,412.110 | 4,326.703 |
+| Throughput Mbp/s | 543.96 | 554.69 |
+| Pipeline ms | 1,766.114 | 3,562.161 |
+| Worker generation ms | 1,470.868 | 1,339.961 |
+| Worker input queue ms | 273.795 | 2,178.300 |
+| Writer calls ms | 1,679.953 | 3,546.161 |
+| R1 / R2 writeback calls ms | 0 / 0 | 293.555 / 1,930.825 |
+| Writer close ms | 1,855.384 | 2.163 |
+| R1 / R2 close ms | 945.092 / 910.227 | 1.054 / 1.038 |
+| Commit ms | 58.408 | 52.806 |
+| FASTQ sync within commit ms | 0.130 | 0.127 |
+
+Writeback won four of five rounds (+1.97% by median throughput).
+The difference of median wall times was 85.407 ms. Mean paired savings
+were about 76 ms using the rounded trials. The 1,853 ms drop in close
+time coincided with a 1,796 ms increase in pipeline time. The hint calls
+ran on the only writer. Worker input waits rose by about 1.9 s per
+worker. These intervals overlap. Medians need not add. Link and unlink
+calls were below 0.03 ms each by median. The data do not identify why
+R2 took longer or establish an underlying device limit.
+
+Keep production output unchanged. This small instrumented comparison does
+not establish a repeatable benefit, and no earlier production throughput
+should be scaled by its percentage. Add --head-to-head to fast_five.py
+for fresh, uninstrumented RadiSeq and NGSNGS comparisons. Launcher tests
+verified the selection, temporary configuration and round order. NGSNGS
+was unavailable on the development VM, so no new cross-tool speed is claimed.
