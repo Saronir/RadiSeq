@@ -723,3 +723,54 @@ bulk MT19937 stream. A rejection or refill boundary replays that group in
 order. Dense buckets use the original CDF and tails use indexed draws.
 The legacy `avx2` threshold search and the automatic indexed default remain
 available. Explicit unsupported SIMD requests fail before simulation.
+
+### Phase 8 measurements · shared AMD EPYC 9V74 host
+
+The quick run used GCC 14.2 native LTO, 8 logical CPUs, a 96 MiB segment
+budget, 30 Mb at 10×, one million PE150 pairs and plain FASTQ. AVX2 reverse
+complement and AVX-512 base calls were fixed. One warmup per configuration
+preceded six timed rounds with all six orders represented. The baseline
+was phase 7 at `ae53f0d`. Both SIMD configurations used `f49b6f0`.
+
+| Sampler | Median Mbp/s | Range | vs phase 7 | Median wall ms | Median paired ms saved | Wins vs phase 7 | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| phase7 | 256.46 | 175.16–268.92 | — | 1169.87 | — | — | 113.8 |
+| simd256 | 284.66 | 202.80–376.64 | +11.00% | 1054.01 | 181.74 | 5/6 | 115.3 |
+| simd512 | 283.17 | 226.14–312.91 | +10.41% | 1059.86 | 139.13 | 6/6 | 113.9 |
+
+Paired savings are medians of same-seed wall differences. Throughput
+and wall time are each summarized independently. Peak RSS is the median
+of the per-run Linux high-water marks.
+
+| Sampler | R1 million quality draws/s | R2 million quality draws/s |
+|---|---:|---:|
+| phase7 | 318.19 | 334.30 |
+| simd256 | 403.57 | 449.46 |
+| simd512 | 438.29 | 468.77 |
+
+The quality benchmark ran on one CPU and included the rolling checksum.
+All 42 invocations agreed on the checksum for their mate and the next
+generator word. All 21 end-to-end trials matched by seed on both FASTQ
+digests, output bytes, pair count, quality and GC summaries. The reference
+identity and configured methods were checked in each manifest.
+
+The two SIMD paths split their head-to-head rounds 3–3. The 0.5% median
+difference is small relative to the observed timing range. Keep automatic
+selection on indexed pending standard runs on the target processor.
+
+### Phase 8 validation
+
+- The standard C++ engine and integer CDF served as the oracle across
+  14 profiles, 1,568 cycles and 83 custom cycles. Additional fixtures
+  exercised dense buckets, inclusive boundaries, every rejection lane,
+  partial vectors, refill boundaries and the next engine word.
+- Exact replay passed for all three configurations at three thread
+  budgets across four read modes. Each SIMD option passed the simulation
+  mode, mutation replay, release safety and INDUCE integration suites.
+- AVX-512-disabled, SIMD-disabled and forced standard-ticket test builds
+  passed. AddressSanitizer and UndefinedBehaviorSanitizer passed with
+  leak detection disabled because LeakSanitizer failed under process tracing.
+
+[End-to-end trials](results/phase8-trials.csv) ·
+[Summary](results/phase8-summary.csv) ·
+[Quality draws](results/phase8-micro.csv)
