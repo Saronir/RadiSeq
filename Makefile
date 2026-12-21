@@ -55,3 +55,14 @@ test-reverse-complement: $(OBJDIR)/reverse_complement_test
 $(OBJDIR)/reverse_complement_test: tests/reverse_complement_test.cpp $(OBJDIR)/reverse_complement.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(OBJDIR)/reverse_complement.o $(LDFLAGS) -o $@
 -include $(OBJDIR)/reverse_complement_test.d
+
+.PHONY: test-base-call
+test: test-base-call
+test-base-call: $(OBJDIR)/base_call_test
+	./$(OBJDIR)/base_call_test
+$(OBJDIR)/base_call_test: tests/base_call_test.cpp $(OBJDIR)/base_call.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(OBJDIR)/base_call.o $(LDFLAGS) -o $@
+-include $(OBJDIR)/base_call_test.d
+$(OBJDIR)/base_call_benchmark: tests/base_call_benchmark.cpp $(OBJDIR)/base_call.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(OBJDIR)/base_call.o $(LDFLAGS) -o $@
+-include $(OBJDIR)/base_call_benchmark.d

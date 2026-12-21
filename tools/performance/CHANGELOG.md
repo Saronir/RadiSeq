@@ -255,3 +255,11 @@ sequences with counts reached 237.77, 26288.00 and 49570.29 Mbp/s.
 - Pin the actual phase 4 executable. Fix AVX2 quality and reverse
   complementation for every phase 5 comparison and retain previous stage
   experiments with scalar error simulation.
+
+### Phase 5 tests and reproducibility
+
+- Add an independent standard-engine oracle, explicit tests around the strict
+  probability boundary, refill and reseed tests, all 80 supported Q scores,
+  every MT position and comparison of the next raw words after each read.
+- Add phase5.sh for automatic pinned builds, matched replay, end-to-end
+  simulation and isolated timing of MT words and the error loop.
