@@ -2,6 +2,7 @@
 """Time matched RadiSeq builds with RadiSeq-Bench v1.1 and verify both FASTQs."""
 import argparse
 import csv
+import json
 import os
 from pathlib import Path
 import platform
@@ -23,7 +24,10 @@ def main():
     parser.add_argument('--cpus', type=int, default=min(16, len(os.sched_getaffinity(0))))
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--memory', type=int, default=96)
+    parser.add_argument('--samplers', type=Path, metavar='PHASE2_BINARY',
+                        help='Compare this baseline with AVX2 and Walker in the current LTO build')
     args = parser.parse_args()
+    stages = ('binary','avx2','alias') if args.samplers else STAGES
     sys.path.insert(0, str(args.suite.resolve()))
     import bench
     from adapters import inputs, PROFILES
@@ -36,8 +40,11 @@ def main():
     mb, depth = PROFILES[args.profile]
     pairs = mb * 1000000 * depth // 300
     builds = {}
-    for name in STAGES:
-        spec = dict(exe=str((args.bins/name/'RadiSeq').resolve()),
+    for name in stages:
+        exe = args.bins/name/'RadiSeq'
+        if args.samplers:
+            exe = args.samplers if name == 'binary' else ROOT/'objects-native/lto/RadiSeq'
+        spec = dict(exe=str(exe.resolve()),
                     data=str(ROOT/'radiSeqData'), version=name)
         builds[name] = bench.check({'dev': spec}, ['dev'])['dev']
     out.mkdir(parents=True)
@@ -53,18 +60,22 @@ def main():
     order = random.Random(83)
     schedule = []
     for rep in range(args.repeats+1):
-        block = list(STAGES)
+        block = list(stages)
         order.shuffle(block)
         schedule.extend((name,rep) for name in block)
     bench.dump(out/'experiment.json', dict(meta, schedule=schedule, cpus=args.cpus))
     hashes = {}
-    rates = {s: [] for s in STAGES}
-    fields = 'stage repeat seed cpus wall_s cpu_s mean_cores maxrss_mib pairs mbps r1_sha256 r2_sha256'.split()
+    rates = {s: [] for s in stages}
+    fields = ('stage repeat seed cpus wall_s cpu_s mean_cores maxrss_mib pairs mbps '
+              'r1_sha256 r2_sha256 mean_q q30_fraction gc_fraction header_differences '
+              'sampled anchored inward_fraction fastq_bytes').split()
     with (out/'trials.csv').open('x', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
         writer.writeheader()
         for idx,(name,rep) in enumerate(schedule,1):
             meta['tools'] = {'dev':builds[name]}
+            if args.samplers:
+                os.environ['RADISEQ_QUALITY_SAMPLER'] = name
             row = bench.trial(out, meta, 'dev', args.cpus, rep, idx)
             folder = out/'trials'/row['id']
             if row['status'] != 'ok' or row['pairs'] != pairs:
@@ -72,7 +83,12 @@ def main():
             payload = folder/'payload'
             paths = sorted(payload.rglob('*.fastq'))
             r1,r2 = (bench.digest(p) for p in paths)
-            if hashes.setdefault(rep, (r1,r2)) != (r1,r2):
+            if args.samplers:
+                manifest = json.loads((folder/'simulation_manifest.json').read_text())
+                # The pinned phase 2 executable predates this manifest field.
+                if manifest.get('quality_sampler', 'binary') != name:
+                    raise RuntimeError(f'{folder}: sampler selection mismatch')
+            if name != 'alias' and hashes.setdefault(rep, (r1,r2)) != (r1,r2):
                 raise RuntimeError(f'{folder}: FASTQ mismatch in pass {rep}')
             writer.writerow(dict(row, stage=name, r1_sha256=r1, r2_sha256=r2))
             stream.flush()
@@ -80,15 +96,15 @@ def main():
             if rep:
                 rates[name].append(row['mbps'])
             shutil.rmtree(payload)
-    previous = median(rates['base'])
+    baseline = previous = median(rates[stages[0]])
     with (out/'summary.csv').open('x', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(['stage','median_mbps','min_mbps','max_mbps','step_pct','vs_base_pct'])
         for name, values in rates.items():
             speed = median(values)
             writer.writerow([name, speed, min(values), max(values),
-                             100*(speed/previous-1), 100*(speed/median(rates['base'])-1)])
-            print(f'{name:8} {speed:7.2f} Mb/s, {100*(speed/previous-1):+.2f}% from previous')
+                             100*(speed/previous-1), 100*(speed/baseline-1)])
+            print(f'{name:8} {speed:7.2f} Mb/s, {100*(speed/baseline-1):+.2f}% vs {stages[0]}')
             previous = speed
 
 

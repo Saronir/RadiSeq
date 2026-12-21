@@ -37,3 +37,13 @@ clean-profiler:
 	rm -f RadiSeqProfiler objects/sequencing_smoke* objects/genome_edit_map_test* objects/sdd_edit_map_test*
 
 include tests/integration/integration.mk
+
+# Link the same implementation and profile reader as the simulator.
+.PHONY: test-quality-sampler quality-benchmark
+test: test-quality-sampler
+test-quality-sampler: $(OBJDIR)/quality_sampler_test
+	./$(OBJDIR)/quality_sampler_test
+quality-benchmark: $(OBJDIR)/quality_benchmark
+$(OBJDIR)/quality_sampler_test $(OBJDIR)/quality_benchmark: $(OBJDIR)/%: tests/%.cpp $(LIBOBJECTS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $< $(LIBOBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
+-include $(OBJDIR)/quality_sampler_test.d $(OBJDIR)/quality_benchmark.d

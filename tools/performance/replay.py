@@ -30,7 +30,9 @@ def check(path, length):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bins', type=Path, default=ROOT/'objects-native/stages')
+    p.add_argument('--samplers', type=Path, metavar='PHASE2_BINARY')
     args = p.parse_args()
+    stages = ('phase2','binary','avx2','alias','auto') if args.samplers else STAGES
     env = dict(os.environ, RADISEQ_DATA_DIR=str(ROOT/'radiSeqData'))
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -43,9 +45,13 @@ def main():
                     f.write(''.join(rng.choices('ACGTN', weights=[99,99,99,99,1], k=100))+'\n')
         for paired,mode,length in [(False,'Single',37),(True,'Single',149),
                                    (False,'Bulk',150),(True,'Bulk',150)]:
-            expected = None
+            expected = {}
             for threads in (1,4,8):
-                for name in STAGES:
+                for name in stages:
+                    exe = args.bins/name/'RadiSeq'
+                    if args.samplers:
+                        exe = args.samplers if name=='phase2' else ROOT/'objects-native/lto/RadiSeq'
+                        env['RADISEQ_QUALITY_SAMPLER'] = 'binary' if name=='phase2' else name
                     folder = base/f'{mode}-{length}-{paired}-{threads}-{name}'
                     cfg = base/'settings.txt'
                     settings = dict(sequencing_protocol='WGS', enable_sdd_damage=False,
@@ -63,7 +69,7 @@ def main():
                         number_of_threads=threads, segment_memory_budget_mib=8,
                         make_summary_report=False)
                     cfg.write_text(''.join(f'{k} = {v}\n' for k,v in settings.items()))
-                    run = subprocess.run([(args.bins/name/'RadiSeq').resolve(), cfg], env=env,
+                    run = subprocess.run([exe.resolve(), cfg], env=env,
                                          cwd=base, capture_output=True, text=True, timeout=60)
                     if run.returncode:
                         raise RuntimeError(run.stdout+run.stderr)
@@ -73,11 +79,15 @@ def main():
                     if (len(files) != 1 + paired or manifest['status'] != 'complete'
                             or sum(n for n,_ in results) != sum(manifest['reads_per_cell'])):
                         raise ValueError(f'Unexpected output for {folder}')
-                    if expected is None:
-                        expected = results
-                    if expected != results:
+                    if args.samplers and name != 'phase2':
+                        resolved = 'avx2' if name=='auto' else name
+                        if manifest['quality_sampler'] != resolved:
+                            raise ValueError(f'Wrong sampler for {folder}')
+                    # Alias preserves the distribution but permutes the draw-to-Q mapping.
+                    group = 'alias' if name=='alias' else 'exact'
+                    if expected.setdefault(group,results) != results:
                         raise ValueError(f'Replay mismatch for {folder}: {expected} != {results}')
-            print(f'PASS {mode} paired={paired} length={length} across 6 builds and 3 budgets')
+            print(f'PASS {mode} paired={paired} length={length} across {len(stages)} configurations and 3 budgets')
 
 
 if __name__ == '__main__':

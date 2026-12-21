@@ -97,3 +97,12 @@ The 120 Mb, 20× desktop workload is a separate experiment.
   and remaining bits select its ticket. Both optimized paths use the original
   uniform integer draw. Walker remaps draws, so later error decisions and
   fragment streams can change. It remains opt-in.
+
+### Phase 3 tests and runner
+
+- Add a sampler test to make test. Compare every integer interval endpoint
+  and independently reconstruct probability masses from the alias columns.
+  Check RNG consumption, multi-block rows, repeated scores and zero mass.
+- Add a three-method driver using a separately built, pinned phase 2 executable.
+  The existing six-build runner remains available. Run paired FASTQ audits,
+  exact replay and a separate one-worker sampling benchmark with checksums.
