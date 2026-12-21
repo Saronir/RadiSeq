@@ -976,3 +976,49 @@ five-tool order for five timed rounds at one CPU limit. No simulator code
 changed. Checked byte-identical reference and auxiliary inputs, all five
 command configurations and a scaled 6 Mb 80× RadiSeq run including the
 FASTQ audit. Full 7700X cross-tool results are pending.
+
+## Phase 11 · Locate the sustained throughput loss
+
+[Reported 7700X medians and ranges](results/phase11-7700x-five.csv)
+cover the same 120 Mb reference, 16 logical CPUs and five timed rounds per
+entry. Values are rounded from two console summaries and their trial CSV
+aggregates. The raw trials and quality reports remain on the benchmark host.
+
+| RadiSeq dev | 20× | 80× |
+|---|---:|---:|
+| End-to-end Mbp/s | 886.74 | 634.57 |
+| Wall seconds | 2.707 | 15.128 |
+| Aggregate CPU seconds | 17.713 | 57.668 |
+| Mbp per CPU second | 135.50 | 166.47 |
+| Mean logical CPUs used | 6.52 | 3.82 |
+| FASTQ GB per second of wall time | 2.07 | 1.49 |
+
+The 80× run took 4.300 seconds longer than four times the 20× wall median.
+That difference describes scaling. It does not measure time blocked on I/O.
+CPU efficiency increased 22.9% while mean CPU usage fell 41.4%. NGSNGS
+finished 2.153 seconds sooner at 80× and emitted 23.56 GB. Different output
+sizes, layouts, synchronization and error models limit comparisons.
+
+Added a Linux diagnostic against 2108be1. The instrumented build samples
+writer wall and thread CPU clocks, queue calls, worker generation, parallel
+close, commit and FASTQ sync. It retains all output integrity checks and
+compares both mate digests to an unmodified build at each depth. No
+production code, scientific model, durability or default settings changed.
+
+### Diagnostic validation
+
+The smoke check at 6 Mb (2× and 8×) and the 36 Mb check at 20× and 80×
+passed on an eight-CPU Linux test host. Both mate hashes matched per depth.
+The 36 Mb run verified 2.4 and 9.6 million pairs per build. The FASTQ
+audits, counts and window byte sums passed. Parser tests reject missing,
+duplicated, noncontiguous and inconsistent trace data.
+
+In the 36 Mb traced 80× run, early and late logical output rates were
+1.13 and 0.41 GB/s. The write calls used 7.424 CPU seconds over 7.567
+elapsed seconds. The unmodified process took 6.087 seconds versus 9.272
+with tracing at 80×. The discrepancy and single observations make this
+a workflow check only. The 120 Mb Ryzen trace is pending.
+
+[Local check](results/phase11-quick-timing.csv) ·
+[20× windows](results/phase11-quick-20x-windows.csv) ·
+[80× windows](results/phase11-quick-80x-windows.csv)

@@ -756,3 +756,62 @@ to estimate incremental Mbp/s. Check the spread across rounds. The slope
 includes output costs and can change when writes exceed available cache.
 Separate read-generation timing requires profiling. Use the standard and
 sustained end-to-end rates as the primary results.
+
+## Phase 11 · Sustained throughput diagnostic
+
+From the repository root, use the same output filesystem as the five-tool
+runs. Run on an idle 7700X with at least 30 GB of free space.
+
+```bash
+python3 tools/performance/phase11.py
+```
+
+The default uses up to 16 logical CPUs, a 96 MiB segment budget, 4096
+fragments per job and automatic in-flight capacity. It uses RadiSeq-Bench
+v1.1 in ~/Downloads/RadiSeq-Bench. Override with `--suite PATH` if needed.
+The Linux native LTO builds require GCC, Make, Git, tar, Python, taskset,
+AVX2 and AVX-512 support for the selected paths. The runner builds a clean
+control and a traced copy from Git revision 2108be1 in a temporary directory.
+The working tree and installed simulator remain untouched.
+
+Both builds use the same synthetic 120 Mb reference and seed 424243.
+The runner executes the control then the traced copy at 20× and reverses
+that order at 80×. This is a diagnostic with one observation per condition.
+Use the five-tool suite for rankings. Each trial includes all FASTQ writes,
+close and commit through process exit. Outside the timer the harness checks
+the manifest, target count, paired reads, reference identity and both mate
+hashes. It removes each trial's FASTQs before the next process starts.
+Expect about 56 GB cumulative FASTQ writes. For a shorter check, `--quick`
+uses 36 Mb at 20× and 80×. The `--smoke` option uses 6 Mb at 2× and 8×.
+
+### Reading the trace
+
+The terminal and timing.csv summarize wall and CPU seconds. Compare base
+and trace wall times for sensitivity to instrumentation and system noise.
+The last column subtracts four times the 20× duration from the 80× duration.
+This includes fixed costs and run noise. It cannot directly measure stalls.
+
+- Only pipeline, close, commit and other_wall partition elapsed time.
+  Close covers both concurrent calls. FASTQ sync is part of commit.
+- Write spans the ordered R1 and R2 stream calls. Write CPU is the writer
+  thread's CPU time in those calls. Write off CPU estimates the remaining
+  time including blocked I/O and scheduler delays. It cannot identify a
+  specific hardware or kernel cause.
+- A busy writer, high credit wait and high worker pop time together are
+  evidence that the output path limits dispatch. Large writer pop time
+  means the writer often waits for generated blocks. Worker times are
+  per-worker means. These measurements overlap and include scheduling.
+- A large close or commit time with stable in-pipeline rates points to
+  completion costs. Compare FASTQ sync separately before attributing time
+  to synchronization. Other wall includes startup, preparation, publishing,
+  instrumentation reports and shutdown.
+
+The traced trial folders contain windows.csv, with consecutive groups of
+128 paired blocks and the final remainder. Each row reports the combined
+FASTQ bytes per elapsed window, including gaps between writes. The longest
+pair is the slowest combined R1/R2 block write in milliseconds. Early and
+late rates cover the first and last quarter of full windows, rounded down.
+The first includes pipeline startup. Dirty and writeback counters from
+/proc/vmstat are host-wide snapshots at window boundaries. Other jobs can
+affect them. A blank field means unavailable. Neither logical FASTQ bytes
+per second nor host cache counters measure physical device throughput.
