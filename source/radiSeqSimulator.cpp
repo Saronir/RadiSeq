@@ -32,28 +32,38 @@
 #include <sys/resource.h>
 
 
-int main(int argc, char* argv[]) try {
-    
-    radiseq::install_interrupt_handlers();
-    auto start_time = std::chrono::high_resolution_clock::now();                                                // Get the starting time of the run (for run time calculation)                                                                                       // Getting the starting time of the program
+namespace {
+// An explicit data directory always wins, even when invalid. Silently falling
+// back to a different set of defaults would make a run hard to reproduce.
+std::string data_directory(const std::filesystem::path& program) {
+    namespace fs = std::filesystem;
+    if (const char* configured = std::getenv("RADISEQ_DATA_DIR"))
+        return configured;
 
-    /*std::string hold;
-    std::getline(std::cin, hold);*/
-    
-    const char* dataFolder = std::getenv("RADISEQ_DATA_DIR");                                                   // Getting the environment variable "RADISEQ_DATA" which holds the position of the radiSeqData folder path
-    std::string dataFolderPath;                                                                                 // Variable to hold the string value of the environment variable
-    if (dataFolder != nullptr){                                                                                 // Check if the environment variable is set. If not, exit with error message
-        dataFolderPath = dataFolder;                                                                            // Convert the environment variable to a C++ string
-    }else{                                                                                
-        std::cerr<<"\n ERROR: The environment variable \"RADISEQ_DATA_DIR\" is not set correctly \n"
-                 <<" Refer to the installation instructions in README \n";
-        exit(EXIT_FAILURE);
+    // Resolve symlinks and PATH invocations on Linux. On other systems an
+    // explicit path such as ../RadiSeq also identifies the installation.
+    std::error_code error;
+    auto executable = fs::canonical("/proc/self/exe", error);
+    if (error && program.has_parent_path())
+        executable = fs::canonical(program, error);
+    if (!error) {
+        const auto data = executable.parent_path() / "radiSeqData";
+        if (fs::is_regular_file(data / "NGSDefaultParameters.txt"))
+            return data.string();
     }
+    throw std::runtime_error("Cannot locate radiSeqData next to RadiSeq. "
+                             "Set RADISEQ_DATA_DIR to the directory containing NGSDefaultParameters.txt.");
+}
+} // namespace
 
-    ascii_art();                                                                                                // Prints the program name in output       
-    checkArgument(argc, argv);                                                                                  // Check if parameter file is provided as an argument. If not, print error and exit. 
-    const std::string user_parameter_file{argv[1]};                                                             // Defining the path to the user-specified parameter file
-    
+int main(int argc, char* argv[]) try {
+    radiseq::install_interrupt_handlers();
+    const auto start_time = std::chrono::high_resolution_clock::now();
+    ascii_art();
+    checkArgument(argc, argv);
+    const std::string user_parameter_file{argv[1]};
+    auto dataFolderPath = data_directory(argv[0]);
+
     //-------------- Stage 1: Reading the UserParameter file -----------------//
     NGSParameters parameters;                                                                                   // Initializing parameters of the class NGSParameters
     std::cout<<"\n ----- Initiating parameter file processing ----- "<<std::endl;
@@ -160,11 +170,8 @@ int main(int argc, char* argv[]) try {
 
     std::cout<<"\n Constructing an un-damaged cell model"<<std::endl;
     // Generating an undamaged cell genome template. This is used later to create damaged cell genomes. 
-    long ref_genomeFile_size = fileSize_bytes(*parameters.get_reference_genome());                              // Find the size of the reference sequence file
-    std::string genomeTemplatePath = tempFolderPath+"/Undamaged_cell.fa";                                       // Name of the undamaged fasta file template
-    if (ref_genomeFile_size<=0 || ref_genomeFile_size>std::numeric_limits<long>::max()/4)
-        throw std::runtime_error("Invalid reference FASTA size");
-    size_t templateSize = static_cast<size_t>(ref_genomeFile_size)*4;
+    const std::string genomeTemplatePath = tempFolderPath + "/Undamaged_cell.fa";
+    const auto templateSize = radiseq::reference_template_bytes(actual_lengths);
     StorageEstimate template_storage;
     template_storage.required_scratch=static_cast<long long>(templateSize);
     checkStorageSize(output_directory,template_storage,"reference template");

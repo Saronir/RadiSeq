@@ -197,6 +197,24 @@ public:
 };
 }
 
+// Each logical chromosome produces two FASTA records. A multiple of the
+// input file size can miss the generated copy labels on short contigs and
+// over-reserve disk for haploid inputs. Lengths already include all copies.
+std::size_t radiseq::reference_template_bytes(const std::vector<long>& chromosome_lengths) {
+    // Allow the longest label components together, plus both newlines.
+    constexpr std::size_t digits = std::numeric_limits<int>::digits10 + 1;
+    constexpr std::size_t overhead = sizeof(">chrXY_a_copy2\n\n") - 1 + digits;
+    constexpr auto limit = std::min<std::uintmax_t>(std::numeric_limits<std::size_t>::max(),
+                                                    std::numeric_limits<off_t>::max());
+    std::size_t bytes = 1; // trailing NUL for the mapped FASTA reader
+    for (const auto length : chromosome_lengths) {
+        if (length <= 0 || static_cast<std::uintmax_t>(length) + overhead > (limit - bytes) / 2)
+            throw std::overflow_error("Invalid reference template size");
+        bytes += 2 * (static_cast<std::size_t>(length) + overhead);
+    }
+    return bytes;
+}
+
 long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize, int unpaired_chromosomes){
     if(!templateFileMapping) return 0;
     if(nChrms<1 || chrmMapping<0 || chrmMapping>2 || unpaired_chromosomes<0 ||

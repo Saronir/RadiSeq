@@ -27,10 +27,14 @@ objects/sdd_edit_map_test: tests/sdd_edit_map_test.cpp $(LIBOBJECTS)
 -include objects/sequencing_smoke.d objects/genome_edit_map_test.d objects/sdd_edit_map_test.d
 
 PYTHON ?= python3
-test: objects/sequencing_smoke objects/genome_edit_map_test objects/sdd_edit_map_test
+test: test-example objects/sequencing_smoke objects/genome_edit_map_test objects/sdd_edit_map_test
 	$(PYTHON) tests/test_sequencing.py
 	./objects/genome_edit_map_test
 	./objects/sdd_edit_map_test
+
+.PHONY: test-example
+test-example: $(TARGET)
+	$(PYTHON) tests/test_example.py $(TARGET)
 
 clean: clean-profiler
 clean-profiler:

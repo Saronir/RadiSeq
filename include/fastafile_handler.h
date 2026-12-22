@@ -11,6 +11,8 @@ long buildUndamagedGenomeTemplate_MM(char*, std::size_t, int, int, const std::st
 double getReverseComplementarySeq(const std::string&, std::string&, int GC_binSize=0, std::size_t* known_bases=nullptr);                               // GC_binSize is optional
 //int buildDamagedCellGenome(NGSsdd&, const std::string&, const std::string&);
 namespace radiseq {
+std::size_t reference_template_bytes(const std::vector<long>& chromosome_lengths);
+
 struct SddGenome {
     GenomeRecords records;
     std::vector<double> weights;
