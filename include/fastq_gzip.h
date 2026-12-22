@@ -13,12 +13,13 @@ class GzipMembers {
 
 public:
     explicit GzipMembers(int level) {
-        if (deflateInit2(&stream, level, Z_DEFLATED, MAX_WBITS + 16, 8,
-                         Z_DEFAULT_STRATEGY) != Z_OK)
+        if (deflateInit2(&stream, level, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
             throw std::runtime_error("Cannot initialize FASTQ gzip compressor");
     }
+
     GzipMembers(const GzipMembers&) = delete;
     GzipMembers& operator=(const GzipMembers&) = delete;
+
     ~GzipMembers() { deflateEnd(&stream); }
 
     void encode(FastqBuffer& block) {
@@ -34,7 +35,8 @@ public:
             const auto bound = deflateBound(&stream, n);
             if (bound > scratch.max_size() - used || bound > std::numeric_limits<uInt>::max())
                 throw std::length_error("Compressed FASTQ block too large");
-            if (scratch.size() < used + bound) scratch.resize(used + bound);
+            if (scratch.size() < used + bound)
+                scratch.resize(used + bound);
             stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
             stream.avail_in = n;
             stream.next_out = reinterpret_cast<Bytef*>(scratch.data() + used);
@@ -47,5 +49,5 @@ public:
         block.replace_storage(scratch, used);
     }
 };
-}
+} // namespace radiseq
 #endif
