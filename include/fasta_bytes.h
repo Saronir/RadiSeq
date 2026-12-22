@@ -10,14 +10,15 @@ struct FastaByte {
     bool space, alpha;
     char upper;
 };
+
 inline const auto& fasta_bytes() {
-    static const auto table=[] {
-        std::array<FastaByte,256> bytes{};
-        for (int i=0; i<256; ++i)
-            bytes[i]={std::isspace(i)!=0, std::isalpha(i)!=0, static_cast<char>(std::toupper(i))};
+    static const auto table = [] {
+        std::array<FastaByte, 256> bytes{};
+        for (int i = 0; i < 256; ++i)
+            bytes[i] = {std::isspace(i) != 0, std::isalpha(i) != 0, static_cast<char>(std::toupper(i))};
         return bytes;
     }();
     return table;
 }
-}
+} // namespace radiseq
 #endif

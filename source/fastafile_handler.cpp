@@ -25,177 +25,76 @@
 
 #include <filesystem>
 
-
-
-
-
-
-
-//--------------------------------------------------------------------------------------------
-// This function will read the reference genome file provided and generate an undamaged cell
-// genome template that will be further used to create damaged cell genomes. The template will
-// have forward and complementary strand sequences. If the cell is diploid, then it will even 
-// have two copies of each strand. They will get IDs: copy1_chr1 and copy2_chr1 repectively for 
-// two copies. Function also returns the total length of the reference sequence in bp.
-//--------------------------------------------------------------------------------------------
-/* long buildUndamagedGenomeTemplate(const std::string& filepath, int nChrms, int chrmMapping, const std::string* ref_seqPath){
-    std::ofstream templateFile(filepath+"/Undamaged_cell.fa");                                            // File to store forward strand sequence. If you modify the name here, change in in other function below as well
-    long seqLength{0};                                                                                    // Find the total length of the genome in bp from ref_seq file    
-    if (templateFile.is_open()) {
-        std::ifstream refseqfile(*ref_seqPath);
-        int TotalChrms = nChrms;                                                                          // Holds the total number of chromosome till the end
-        std::string chromSeq_ID;                                                                          // String to hold the chromosome sequence ID. This value is not used in this function but needed to pass to the getNextChromSeq functon
-        std::string chromSeq;                                                                             // String to store the forward chromseq from reference seq file
-        std::string revComp_chromSeq;                                                                     // String to store the reverse complementary sequence for respective chrom-seq
-        int chrmCount{0};                                                                                 // Seperate counter to set the seq ID. This value will not be same as nChrms if diploid
-        const int batchSize = 4000;                                                                       // Define a batch size for writing data to the output file. These much data will be stored in cache before writing it on the file
-        std::vector<std::string> batch_buffer;                                                            // Create a buffer for storing output data.
-            
-        switch(chrmMapping){                                                                              // Decide how to write the sequences to file depending on the chromosome mapping
-            case 0:                                                                                       // If cell is haploid (chromosome mapping type 0)
-                while(getNextChromSeq(refseqfile, chromSeq, chromSeq_ID) && nChrms>0){
-                    uppercaseString(chromSeq);                                                            // Change lowercase -> Uppercase
-                    getReverseComplementarySeq(chromSeq, revComp_chromSeq);                               // Generate the reverse complementary sequence of the chrom sequence
-                    chrmCount++;
-                    if(nChrms>2){                                                                         // Write according to the mapping 1 pattern
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b\n"+revComp_chromSeq+"\n");
-                        seqLength+=chromSeq.size();
-                        nChrms--; 
-                    }else{                                                                                // No need to have copies of X, Y chromosomes
-                        batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                        seqLength+=chromSeq.size();
-                        nChrms--;
-                    }
-                    if (batch_buffer.size() >= batchSize) {                                               // Check if the batch buffer is full, and write it to the file if needed.
-                        writeBatchToFile(batch_buffer, templateFile);
-                    }
-                }
-                break;
-            case 1:                                                                                       // If the cell is diploid with chromosome mapping type 1 (1,1,2,2,....22,22,X,Y)
-                while(getNextChromSeq(refseqfile, chromSeq, chromSeq_ID) && nChrms>0){
-                    uppercaseString(chromSeq);                                                            // Change lowercase -> Uppercase
-                    getReverseComplementarySeq(chromSeq, revComp_chromSeq);                               // Generate the reverse complementary sequence of the chrom sequence
-                    chrmCount++;
-                    if(nChrms>2){                                                                         // Until all autosomes are done, 
-                        for(int i=0; i<2; i++){                                                           // Write according to the mapping 1 pattern
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
-                        seqLength+=chromSeq.size();
-                        nChrms--;
-                        } 
-                    }else{                                                                                // No need to have copies of X, Y chromosomes
-                        batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                        batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                        seqLength+=chromSeq.size();
-                        nChrms--;
-                    }
-                    if (batch_buffer.size() >= batchSize) {                                               // Check if the batch buffer is full, and write it to the file if needed.
-                        writeBatchToFile(batch_buffer, templateFile);
-                    }
-                }
-                break;
-            case 2:                                                                                       // If the cell is diploid with chromosome mapping type 2 (1,2.....22,1,2.....22,X,Y)
-                for(int i=0; i<2; i++){
-                    refseqfile.clear();                                                                   // Clear any error flags
-                    refseqfile.seekg(0, std::ios::beg);                                                   // Set the position to the beginning of the file
-                    chrmCount = 0; 
-                    while(getNextChromSeq(refseqfile, chromSeq, chromSeq_ID) && nChrms>0){
-                        uppercaseString(chromSeq);                                                        // Change lowercase -> Uppercase
-                        getReverseComplementarySeq(chromSeq, revComp_chromSeq);                           // Generate the reverse complementary sequence of the chrom sequence
-                        chrmCount++;
-                        if(chrmCount<int(TotalChrms/2)){                                                  // Write the autosomes once in the for loop
-                            batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"a_copy"+std::to_string(i+1)+"\n"+chromSeq+"\n");
-                            batch_buffer.push_back(">chr"+std::to_string(chrmCount)+"b_copy"+std::to_string(i+1)+"\n"+revComp_chromSeq+"\n");
-                            seqLength+=chromSeq.size();
-                            nChrms--;
-                        }
-                        if (chrmCount>=int(TotalChrms/2) && i==0){                                        // Skip the sex chromosomes in the first for loop and write autosomes again 
-                            break;
-                        }else if(chrmCount>=int(TotalChrms/2) && i>0){                                    // In the second loop, write the sex chromosomes as well
-                            batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"a\n"+chromSeq+"\n");
-                            batch_buffer.push_back(">chrX/Y_"+std::to_string(nChrms)+"b\n"+revComp_chromSeq+"\n");
-                            seqLength+=chromSeq.size();
-                            nChrms--;
-                        }
-                        if (batch_buffer.size() >= batchSize) {                                           // Check if the batch buffer is full, and write it to the file if needed.
-                            writeBatchToFile(batch_buffer, templateFile);
-                        }
-                    }
-                } 
-                break;
-        }
-        if(nChrms!=0){                                                                                    // If fewer sequences than expected was found in the reference file, then error and exit
-            std::cerr<<"\n ERROR: Only "<<chrmCount<<" chromosomse seqences were found in "<<*ref_seqPath<<"\n";
-            std::cerr<<" A sequence file with "<<TotalChrms<<" chromosomes arranged in 1,2,3.....X,Y fashion is expected \n";
-            throw std::runtime_error("Reference template construction failed");
-        }
-        writeBatchToFile(batch_buffer, templateFile);                                                     // If there are unwritten data in batch buffer, write that too when the loop ends
-        refseqfile.close();
-    }
-    templateFile.close();
-    return seqLength;
-} */
-//--------------------------------------------------------------------------------------------
-
-
-
 namespace {
 // Write directly into the reserved mapping. Never touch unused pages.
 class TemplateWriter {
     char* cursor;
     std::size_t left;
+
 public:
     TemplateWriter(char* base, std::size_t capacity) : cursor(base), left(capacity) {}
+
     char* take(std::size_t count) {
-        if(count>left) throw std::runtime_error("Insufficient space in memory-mapped reference template");
-        char* start=cursor;
-        cursor+=count;
-        left-=count;
+        if (count > left)
+            throw std::runtime_error("Insufficient space in memory-mapped reference template");
+        char* start = cursor;
+        cursor += count;
+        left -= count;
         return start;
     }
+
     const char* position() const { return cursor; }
-    void header(const std::string& text) {
-        std::memcpy(take(text.size()),text.data(),text.size());
+
+    void header(const std::string& text) { std::memcpy(take(text.size()), text.data(), text.size()); }
+
+    void newline() { *take(1) = '\n'; }
+
+    void finish() {
+        if (left)
+            *cursor = '\0';
     }
-    void newline() { *take(1)='\n'; }
-    void finish() { if(left) *cursor='\0'; }
 
     // Input was checked by scan_reference. Recheck the alphabet and capacity
     // here, including mixed whitespace and an unterminated final line.
     std::size_t forward(const char* data, std::size_t size, std::size_t& pos) {
-        while(pos<size && radiseq::fasta_bytes()[static_cast<unsigned char>(data[pos])].space) ++pos;
-        if(pos==size || data[pos]!='>') throw std::runtime_error("Missing reference FASTA header");
-        const auto* eol=static_cast<const char*>(std::memchr(data+pos,'\n',size-pos));
-        if(!eol) throw std::runtime_error("Empty FASTA record");
-        if(std::memchr(data+pos,0,static_cast<std::size_t>(eol-(data+pos))))
+        while (pos < size && radiseq::fasta_bytes()[static_cast<unsigned char>(data[pos])].space)
+            ++pos;
+        if (pos == size || data[pos] != '>')
+            throw std::runtime_error("Missing reference FASTA header");
+        const auto* eol = static_cast<const char*>(std::memchr(data + pos, '\n', size - pos));
+        if (!eol)
+            throw std::runtime_error("Empty FASTA record");
+        if (std::memchr(data + pos, 0, static_cast<std::size_t>(eol - (data + pos))))
             throw std::runtime_error("NUL in reference FASTA header");
-        pos=static_cast<std::size_t>(eol-data)+1;
-        const auto initial=left;
-        while(pos<size && data[pos]!='>'){
-            const char* line=data+pos;
-            const auto* end=static_cast<const char*>(std::memchr(line,'\n',size-pos));
-            const std::size_t n=end ? static_cast<std::size_t>(end-line) : size-pos;
-            if(radiseq::fasta_letters(line,n)){
-                char* dest=take(n);
-                for(std::size_t j=0;j<n;++j) dest[j]=static_cast<char>(line[j] & ~32);
+        pos = static_cast<std::size_t>(eol - data) + 1;
+        const auto initial = left;
+        while (pos < size && data[pos] != '>') {
+            const char* line = data + pos;
+            const auto* end = static_cast<const char*>(std::memchr(line, '\n', size - pos));
+            const std::size_t n = end ? static_cast<std::size_t>(end - line) : size - pos;
+            if (radiseq::fasta_letters(line, n)) {
+                char* dest = take(n);
+                for (std::size_t j = 0; j < n; ++j)
+                    dest[j] = static_cast<char>(line[j] & ~32);
             } else {
-                const auto& bytes=radiseq::fasta_bytes();
-                for(std::size_t j=0;j<n;++j){
-                    const auto entry=bytes[static_cast<unsigned char>(line[j])];
-                    if(entry.space) continue;
-                    if(!entry.alpha) throw std::runtime_error("Malformed reference FASTA sequence");
-                    *take(1)=entry.upper;
+                const auto& bytes = radiseq::fasta_bytes();
+                for (std::size_t j = 0; j < n; ++j) {
+                    const auto entry = bytes[static_cast<unsigned char>(line[j])];
+                    if (entry.space)
+                        continue;
+                    if (!entry.alpha)
+                        throw std::runtime_error("Malformed reference FASTA sequence");
+                    *take(1) = entry.upper;
                 }
             }
-            pos+=n+(end!=nullptr);
+            pos += n + (end != nullptr);
         }
-        if(initial==left) throw std::runtime_error("Empty FASTA record");
-        return initial-left;
+        if (initial == left)
+            throw std::runtime_error("Empty FASTA record");
+        return initial - left;
     }
 };
-}
+} // namespace
 
 // Each logical chromosome produces two FASTA records. A multiple of the
 // input file size can miss the generated copy labels on short contigs and
@@ -215,27 +114,35 @@ std::size_t radiseq::reference_template_bytes(const std::vector<long>& chromosom
     return bytes;
 }
 
-long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize, int nChrms, int chrmMapping, const std::string* ref_seqPath, std::vector<double>& ref_chrm_weights, double* average_GC_content, int GC_binSize, int unpaired_chromosomes){
-    if(!templateFileMapping) return 0;
-    if(nChrms<1 || chrmMapping<0 || chrmMapping>2 || unpaired_chromosomes<0 ||
-       (chrmMapping && (nChrms<=unpaired_chromosomes || (nChrms-unpaired_chromosomes)%2)))
+long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t templateFileSize,
+                                     int nChrms, int chrmMapping, const std::string* ref_seqPath,
+                                     std::vector<double>& ref_chrm_weights, double* average_GC_content,
+                                     int GC_binSize, int unpaired_chromosomes) {
+    if (!templateFileMapping)
+        return 0;
+    if (nChrms < 1 || chrmMapping < 0 || chrmMapping > 2 || unpaired_chromosomes < 0 ||
+        (chrmMapping && (nChrms <= unpaired_chromosomes || (nChrms - unpaired_chromosomes) % 2)))
         throw std::runtime_error("Invalid reference template layout");
-    std::size_t size=0;
-    void* mapping=generateInputFileMemoryMap(*ref_seqPath,size);
+    std::size_t size = 0;
+    void* mapping = generateInputFileMemoryMap(*ref_seqPath, size);
+
     struct InputOwner {
         void* data;
         std::size_t size;
-        ~InputOwner(){ munmap(data,size); }
-    } owner{mapping,size};
-    const char* input=static_cast<const char*>(mapping);
-    TemplateWriter out(templateFileMapping,templateFileSize);
-    const auto count=radiseq::rc::active().count;
-    long seqLength=0;
-    long double genome_gc=0, genome_known=0;
+
+        ~InputOwner() { munmap(data, size); }
+    } owner{mapping, size};
+
+    const char* input = static_cast<const char*>(mapping);
+    TemplateWriter out(templateFileMapping, templateFileSize);
+    const auto count = radiseq::rc::active().count;
+    long seqLength = 0;
+    long double genome_gc = 0, genome_known = 0;
     std::vector<long> chrm_length_weight;
     std::vector<double> chrm_GC_fraction;
-    const int paired=chrmMapping ? (nChrms-unpaired_chromosomes)/2 : 0;
-    std::size_t pos=0;
+    const int paired = chrmMapping ? (nChrms - unpaired_chromosomes) / 2 : 0;
+    std::size_t pos = 0;
+
     // Both diploid orders emit copy 1 before copy 2. Retain views of
     // the first pair of strands so each input record is normalized once.
     struct Strands {
@@ -243,34 +150,39 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
         std::size_t length;
         radiseq::rc::Counts counts;
     };
+
     std::vector<Strands> originals;
     originals.reserve(paired);
-    for(int i=0;i<nChrms;++i){
-        const bool duplicate=i<2*paired;
-        const int source=!duplicate ? i-paired : (chrmMapping==1 ? i/2 : i%paired);
-        const int copy=!duplicate ? 0 : (chrmMapping==1 ? i%2+1 : i/paired+1);
-        const auto name=nChrms-i<=unpaired_chromosomes ? ">chrXY_"+std::to_string(nChrms-i)
-                                                      : ">chr"+std::to_string(source+1);
-        const auto suffix=copy ? "_copy"+std::to_string(copy)+"\n" : std::string("\n");
-        out.header(name+"a"+suffix);
-        const char* forward=out.position();
-        const Strands* original=copy==2 ? &originals.at(source) : nullptr;
-        const auto length=original ? original->length : out.forward(input,size,pos);
-        if(length>static_cast<std::size_t>(std::numeric_limits<long>::max()/2-seqLength))
+    for (int i = 0; i < nChrms; ++i) {
+        const bool duplicate = i < 2 * paired;
+        const int source = !duplicate ? i - paired : (chrmMapping == 1 ? i / 2 : i % paired);
+        const int copy = !duplicate ? 0 : (chrmMapping == 1 ? i % 2 + 1 : i / paired + 1);
+        const auto name = nChrms - i <= unpaired_chromosomes ? ">chrXY_" + std::to_string(nChrms - i)
+                                                             : ">chr" + std::to_string(source + 1);
+        const auto suffix = copy ? "_copy" + std::to_string(copy) + "\n" : std::string("\n");
+        out.header(name + "a" + suffix);
+        const char* forward = out.position();
+        const Strands* original = copy == 2 ? &originals.at(source) : nullptr;
+        const auto length = original ? original->length : out.forward(input, size, pos);
+        if (length > static_cast<std::size_t>(std::numeric_limits<long>::max() / 2 - seqLength))
             throw std::overflow_error("Reference template length overflow");
-        if(original) std::memcpy(out.take(length),original->forward,length);
+        if (original)
+            std::memcpy(out.take(length), original->forward, length);
         out.newline();
-        out.header(name+"b"+suffix);
-        char* reverse=out.take(length);
-        if(original) std::memcpy(reverse,original->reverse,length);
-        const auto counts=original ? original->counts : count(forward,reverse,length);
-        if(copy==1) originals.push_back({forward,reverse,length,counts});
+        out.header(name + "b" + suffix);
+        char* reverse = out.take(length);
+        if (original)
+            std::memcpy(reverse, original->reverse, length);
+        const auto counts = original ? original->counts : count(forward, reverse, length);
+        if (copy == 1)
+            originals.push_back({forward, reverse, length, counts});
         out.newline();
-        const double gc=GC_binSize>0 && counts.known ? static_cast<double>(counts.gc)/counts.known : 0.0;
-        genome_gc+=static_cast<long double>(gc)*counts.known;
-        genome_known+=counts.known;
-        seqLength+=static_cast<long>(length);
-        for(int strand=0;strand<2;++strand){
+        const double gc =
+            GC_binSize > 0 && counts.known ? static_cast<double>(counts.gc) / counts.known : 0.0;
+        genome_gc += static_cast<long double>(gc) * counts.known;
+        genome_known += counts.known;
+        seqLength += static_cast<long>(length);
+        for (int strand = 0; strand < 2; ++strand) {
             chrm_length_weight.push_back(0);
             chrm_length_weight.push_back(static_cast<long>(length));
             chrm_GC_fraction.push_back(0.0);
@@ -278,574 +190,137 @@ long buildUndamagedGenomeTemplate_MM(char* templateFileMapping, std::size_t temp
         }
     }
     out.finish();
-    *average_GC_content = genome_known ? static_cast<double>(genome_gc/genome_known) : 0.0;                                         // Calculate the average GC content as the average fraction of G,C in the entire genome
-    GCBias::set_GCbias_peak(*average_GC_content);                                                         // Set where the GC bias to peak with its triangular function
-    ref_chrm_weights.resize(chrm_length_weight.size());                                                   // Reshape the ref_chrm_weights vector to the required size in advance
-    std::fill(ref_chrm_weights.begin(), ref_chrm_weights.end(), 0.0);                                     // Fill all the positions of the vector with zeros
-    double total_chrm_weight{0.0};                                                                        // A temporary variable to hold the total weight from each chrm weight for normalization 
+    *average_GC_content = genome_known ? static_cast<double>(genome_gc / genome_known) : 0.0;
+    GCBias::set_GCbias_peak(*average_GC_content);
+    ref_chrm_weights.resize(chrm_length_weight.size());
+    std::fill(ref_chrm_weights.begin(), ref_chrm_weights.end(),
+              0.0); // Fill all the positions of the vector with zeros
+    double total_chrm_weight{
+        0.0}; // A temporary variable to hold the total weight from each chrm weight for normalization
     // At most two strand weights per chromosome: a reproducible serial
     // reduction avoids launching a thread team for a few dozen values.
-    for(std::size_t i=1;i<chrm_length_weight.size();i+=2) {
-        const double length_weight=chrm_length_weight[i]/static_cast<double>(seqLength*2);
-        ref_chrm_weights[i]=length_weight*GCBias::get_GCbias(chrm_GC_fraction[i]);
-        total_chrm_weight+=ref_chrm_weights[i];
+    for (std::size_t i = 1; i < chrm_length_weight.size(); i += 2) {
+        const double length_weight = chrm_length_weight[i] / static_cast<double>(seqLength * 2);
+        ref_chrm_weights[i] = length_weight * GCBias::get_GCbias(chrm_GC_fraction[i]);
+        total_chrm_weight += ref_chrm_weights[i];
     }
-    if(total_chrm_weight>0)
-        for(std::size_t i=1;i<ref_chrm_weights.size();i+=2) ref_chrm_weights[i]/=total_chrm_weight;
+    if (total_chrm_weight > 0)
+        for (std::size_t i = 1; i < ref_chrm_weights.size(); i += 2)
+            ref_chrm_weights[i] /= total_chrm_weight;
     return seqLength;
 }
-//--------------------------------------------------------------------------------------------
 
-
-
-//--------------------------------------------------------------------------------------------
-// This function will make a reverse complementary sequence for the chromSeq referenced. The
-// generated sequence will be in the direction 3'-5' if the original was 5'-3'. This new sequence
-// will be stored in the reference string object called revComp_chromSeq. It will also count
-// the number of G and C bases in the chromSeq passed and will return the mean GC fraction if 
-// the third optional argument is specified. 
-//--------------------------------------------------------------------------------------------
-double getReverseComplementarySeq(const std::string& chromSeq, std::string& revComp_chromSeq, int GC_binSize, std::size_t* known_bases){
+double getReverseComplementarySeq(const std::string& chromSeq, std::string& revComp_chromSeq,
+                                  int GC_binSize, std::size_t* known_bases) {
     const auto& kernel = radiseq::rc::active();
     const auto transform = (known_bases || GC_binSize > 0) ? kernel.count : kernel.transform;
     revComp_chromSeq.resize(chromSeq.size());
     const auto counts = transform(chromSeq.data(), revComp_chromSeq.data(), chromSeq.size());
-    if (known_bases) *known_bases = counts.known;
-    return GC_binSize > 0 && counts.known ? static_cast<double>(counts.gc)/counts.known : 0.0;
+    if (known_bases)
+        *known_bases = counts.known;
+    return GC_binSize > 0 && counts.known ? static_cast<double>(counts.gc) / counts.known : 0.0;
 }
 
-//--------------------------------------------------------------------------------------------
-
-
-
-//--------------------------------------------------------------------------------------------
-// This function will take the strand breaks, base damages and DNA breakpoint information obtained
-// from SDD files and generate a damaged cell genome and store it into a fasta file. For every cell
-// a fasta file will be made. The undamaged genome template previously generated will be used to 
-// create the damaged cell genome. Base damage locations will be changed to an 'N' and DNA break
-// points will be used to break the genome into segments. This function will return an integer
-// value that is the total number of lines written in that particular fasta file for the damaged cell
-//--------------------------------------------------------------------------------------------
-/* int buildDamagedCellGenome(NGSsdd& SDDdata, const std::string& outputPath, const std::string& fileName) {
-    std::ofstream outputFile(outputPath + fileName);
-    if (!outputFile.is_open()) {return 0;}                                                                      // Return if the output file couldn't be opened
-
-    std::ifstream genomeTemplate(outputPath + "/Undamaged_cell.fa");                                            // Undamaged genome template file that was previously built
-    if (!genomeTemplate.is_open()) {return 0;}                                                                  // Return if the genome template file couldn't be opened
-
-    int num_of_lines_written{0};                                                                                // This is a variable to hold the total number of lines written to each damage cell file
-    std::string chromID_A;                                                                                      // Strings to hold the chrom IDs and Sequences from the file
-    std::string chromSeq_A;
-    std::string chromID_B;
-    std::string chromSeq_B;
-    long seqStartIndex = 0;                                                                                     // Variable that will hold the starting index for each chromsome sequence in the genome
-    std::vector<long>& baseDamageLoc1 = SDDdata.get_basestrand1_damage_loc();                                   // Referencing the damage location vector to a temp vector for ease of handling
-    std::vector<long>& baseDamageLoc2 = SDDdata.get_basestrand2_damage_loc();
-    std::vector<long>& strandbreakLoc1 = SDDdata.get_backbone1_break_loc();
-    std::vector<long>& strandbreakLoc2 = SDDdata.get_backbone2_break_loc();
-    int i{0}; int j{0}; int k{0}; int l{0};                                                                     // Counter variables to keep a tab on the elements in the damage location vector that we already processed
-    const int batchSize = 4000;                                                                                 // Define a batch size for writing data to the output file. These much data will be stored in cache before writing it on the file
-    std::vector<std::string> batch_buffer;                                                                      // Create a buffer for storing output data.
-        
-    while (readFastaTemplate(genomeTemplate, chromID_A, chromSeq_A, chromID_B, chromSeq_B)) {                   // Get forward, backward sequences and their repective IDs for each chroms, one at a time
-        long seq_length = chromSeq_A.size();                                                                        // Sequence length is same for both A and B 
-
-        // Introudce Base damages to the forward strand sequence
-        while (i<baseDamageLoc1.size()) {                  
-            if (baseDamageLoc1[i]<=(seqStartIndex + seq_length)) {                                              // If damage location is in the chromsome that is currently prcessing, then
-                chromSeq_A[baseDamageLoc1[i] - seqStartIndex - 1] = 'N';                                        // Replace the nitrogen base at the damage location with 'N'. 1 is subtracted because the chrom_seq index starts from zero
-                i++;                                                                                            // Increment the counter to know where the processing should start next in the damage location vector
-            }else {break;}                                                                                      // Break the loop as soon as the damage location is more than the final base location of the chromosome. Works because the list is sorted. 
-        }
-
-        // Introudce Base damages to the reverse complementary strand sequence
-        while (j<baseDamageLoc2.size()) {
-            if (baseDamageLoc2[j]<=(seqStartIndex + seq_length)) {
-                chromSeq_B[seq_length - (baseDamageLoc2[j] - seqStartIndex)] = 'N';                             // Indexing is different because the strand is not only complementary, but also revesrsed already. Index = chrom_end - (index in Genome - chrom_start)
-                j++;
-            } else {break;}
-        }
-
-        // Breaking chromosomes into segments, wherever there is a SSB
-                
-        // Processing the forward strand first 
-        long A_segment_start{0};                                                                                // Temporary variale that wiil hold the starting location of each DNA segment in forward strand and update its value when a new segment is found
-        long A_segment_length;
-        int A_segment_index{1};                                                                                 // Temporary index variable to name each DNA segment in forward strand 
-        if(strandbreakLoc1.size() !=0){                                                                         // If there are strand breaks present in the forward strand, then
-            while(k<strandbreakLoc1.size()){
-                if(strandbreakLoc1[k]<=(seqStartIndex+seq_length)){                                             // If the strand break is within the chromosome that is being processed, then split sequencence into segments at each break point
-                    batch_buffer.push_back(chromID_A+"_segment_"+std::to_string(A_segment_index)+"\n");
-                    A_segment_length = (strandbreakLoc1[k]-seqStartIndex) - A_segment_start;
-                    batch_buffer.push_back(chromSeq_A.substr(A_segment_start, A_segment_length)+"\n");                     // substr(a,b): get b charcters starting from index a 
-                    A_segment_start = strandbreakLoc1[k]-seqStartIndex;
-                    A_segment_index++; k++;
-                    num_of_lines_written += 2;
-                }else{                                                                                          // If the strand break is not in the chromosome Or if it is the final segment in a chromosome
-                    if(A_segment_index!=1){                                                                     // if it is the last segment, write ID with segment tag
-                        batch_buffer.push_back(chromID_A+"_segment_"+std::to_string(A_segment_index)+"\n");
-                        batch_buffer.push_back(chromSeq_A.substr(A_segment_start)+"\n");
-                        num_of_lines_written += 2;
-                    }else{                                                                                      // If the strand break is not in chromosome, write without the segmenet tag
-                        batch_buffer.push_back(chromID_A+"\n");    
-                        batch_buffer.push_back(chromSeq_A.substr(A_segment_start)+"\n");
-                        num_of_lines_written += 2;
-                    }
-                    break;
-                }
-            }    
-        }else{                                                                                                  // If there are no DNA breaks in the forward strand, then just copy the sequence as is without segmenting
-            batch_buffer.push_back(chromID_A+"\n"+chromSeq_A+"\n");
-            num_of_lines_written += 2;
-        }
-        
-        // Processing the reverse complementary strand next 
-        long B_segment_end{seq_length};                                                                         // Temporary variable holding the end location of each segment in reverse strand
-        long B_segment_length;
-        int B_segment_index{1};                                                                                 // Temporary index variable to name each DNA segment of reverse strand
-        if(strandbreakLoc2.size()!=0){                                                                          // If there are strand breaks present in reverse strand, then
-            while(l<strandbreakLoc2.size()){                                                            
-                if(strandbreakLoc2[l]<=(seqStartIndex+seq_length)){                                             // If the strand break is within the chromosome that is being processed, then split sequencence into segments at each break point
-                    batch_buffer.push_back(chromID_B+"_segment_"+std::to_string(B_segment_index)+"\n");
-                    B_segment_length = B_segment_end - (seq_length-(strandbreakLoc2[l]-seqStartIndex));
-                    batch_buffer.push_back(chromSeq_B.substr((seq_length-(strandbreakLoc2[l]-seqStartIndex)),B_segment_length)+"\n");
-                    B_segment_end = seq_length-(strandbreakLoc2[l]-seqStartIndex);                            
-                    B_segment_index++; l++;
-                    num_of_lines_written += 2;
-                }else{                                                                                          // If strand break is not in the chromosome Or if it is the final segment in a chromosome
-                    if(B_segment_index!=1){                                                                     // if it is the last segment, write ID with segment tag
-                        batch_buffer.push_back(chromID_B+"_segment_"+std::to_string(B_segment_index)+"\n");
-                        batch_buffer.push_back(chromSeq_B.substr(0,B_segment_end)+"\n");
-                        num_of_lines_written += 2;
-                    }else{                                                                                      // If the strand break is not in chromosome, write without the segmenet tag
-                        batch_buffer.push_back(chromID_B+"\n");
-                        batch_buffer.push_back(chromSeq_B.substr(0,B_segment_end)+"\n");
-                        num_of_lines_written += 2;
-                    }
-                    break;
-                }
-            }
-        }else{                                                                                                  // If there are no strand breaks in the reverse strand, then just copy the sequence as is without segmenting
-            batch_buffer.push_back(chromID_B+"\n"+chromSeq_B+"\n");
-            num_of_lines_written += 2;
-        }
-
-        if (batch_buffer.size() >= batchSize) {                                                                 // Check if the batch buffer is full, and write it to the file if needed.
-            writeBatchToFile(batch_buffer, outputFile);
-        }
-*/
-        /* // Breaking chromosomes into segments, wherever there is a DSB 
-        long A_segment_start{0};                                                                                // Temporary variale that wiil hold the starting location of each DNA segment in forward strand and update its value when a new segment is found
-        long A_segment_length;
-        long B_segment_end{seq_length};                                                                         // Temporary variable holding the end location of each segment in reverse strand
-        long B_segment_length;
-        int segment_index{1};                                                                                   // Temporary index variable to name each DNA segment  
-        if(DNAbreaks.size()!=0){                                                                                // If there are DNA breaks present, then
-            while(i<DNAbreaks.size()){                                                            
-                if(DNAbreaks[i]<=(seqStartIndex+seq_length)){                                                   // If the DNA break is within the chromosome that is being processed, then split sequencence into segments at each break point
-                    outputFile<<chromID_A<<"_segment_"<<segment_index<<"\n";
-                    A_segment_length = (DNAbreaks[i]-seqStartIndex) - A_segment_start;
-                    outputFile<<chromSeq_A.substr(A_segment_start, A_segment_length)<<"\n";                     // substr(a,b): get b charcters starting from index a 
-                    A_segment_start = DNAbreaks[i]-seqStartIndex;
-
-                    outputFile<<chromID_B<<"_segment_"<<segment_index<<"\n";
-                    B_segment_length = B_segment_end - (seq_length-(DNAbreaks[i]-seqStartIndex));
-                    outputFile<<chromSeq_B.substr((seq_length-(DNAbreaks[i]-seqStartIndex)),B_segment_length)<<"\n";
-                    B_segment_end = seq_length-(DNAbreaks[i]-seqStartIndex);
-                    
-                    segment_index++;
-                    DNAbreaks.erase(DNAbreaks.begin() + i);
-                }else{                                                                                          // If DNA break is not in the chromosome Or if it is the final segment in a chromosome
-                    if(segment_index!=1){                                                                       // if it is the last segment, write ID with segment tag
-                        outputFile<<chromID_A<<"_segment_"<<segment_index<<"\n";
-                        outputFile<<chromSeq_A.substr(A_segment_start)<<"\n";
-                        outputFile<<chromID_B<<"_segment_"<<segment_index<<"\n";
-                        outputFile<<chromSeq_B.substr(0,B_segment_end)<<"\n";
-                    }else{                                                                                      // If the DNA break is not in chromosome, write without the segmenet tag
-                        outputFile<<chromID_A<<"\n";    
-                        outputFile<<chromSeq_A.substr(A_segment_start)<<"\n";
-                        outputFile<<chromID_B<<"\n";
-                        outputFile<<chromSeq_B.substr(0,B_segment_end)<<"\n";
-                    }
-                    break;
-                }
-            }
-        }else{                                                                                                  // If there are no DNA breaks in the genome, then just copy the sequence as is without segmenting
-            outputFile<<chromID_A<<"\n"<<chromSeq_A<<"\n"<<chromID_B<<"\n"<<chromSeq_B<<"\n";
-        } */
-/*
-        seqStartIndex += seq_length;
-    }
-
-    writeBatchToFile(batch_buffer, outputFile);                                                                 // If there are unwritten data in batch buffer, write that too when the loop ends
-
-    genomeTemplate.close();
-    outputFile.close();
-    return (num_of_lines_written);
-} */
-//--------------------------------------------------------------------------------------------
-
-
-
-
-
-//--------------------------------------------------------------------------------------------
-// This function is almost identical to buildDamagedCellGenome function. The only difference is
-// that this function uses the memory map of the undamaged genome template file to build the
-// damaged genomes instead of using the file itself. If this function is called multiple times,
-// this approach reduces the I/O operations on a large file hence improving performance. 
-//--------------------------------------------------------------------------------------------
+// SDD edit maps share the immutable template. Cut positions split a
+// strand into records and base lesions mask bases inside each record.
 namespace radiseq {
-SddGenome build_sdd_edit_map(const GenomeRecords& reference,const SddDamageSet& damage) {
-    if(reference.empty()||reference.size()%2) throw std::invalid_argument("Invalid SDD reference strands");
+SddGenome build_sdd_edit_map(const GenomeRecords& reference, const SddDamageSet& damage) {
+    if (reference.empty() || reference.size() % 2)
+        throw std::invalid_argument("Invalid SDD reference strands");
     SddGenome result;
-    const auto nchrom=reference.size()/2;
-    std::size_t total_bases=0;
-    for(const auto& r:reference) {
-        if(r.sequence.size()>std::numeric_limits<std::size_t>::max()-total_bases)
+    const auto nchrom = reference.size() / 2;
+    std::size_t total_bases = 0;
+    for (const auto& r : reference) {
+        if (r.sequence.size() > std::numeric_limits<std::size_t>::max() - total_bases)
             throw std::overflow_error("Reference size overflow");
-        total_bases+=r.sequence.size();
+        total_bases += r.sequence.size();
     }
-    if(!total_bases) throw std::runtime_error("Empty SDD reference");
-    const bool bias=GCBias::get_GCbias_slope()!=0;
+    if (!total_bases)
+        throw std::runtime_error("Empty SDD reference");
+    const bool bias = GCBias::get_GCbias_slope() != 0;
     // Input sites are unique and ordered by chromosome and coordinate.
-    for(const auto& type:damage)
-        if(!std::is_sorted(type.begin(),type.end())||std::adjacent_find(type.begin(),type.end())!=type.end()||
-           (!type.empty()&&type.back().first>=nchrom))
+    for (const auto& type : damage)
+        if (!std::is_sorted(type.begin(), type.end()) ||
+            std::adjacent_find(type.begin(), type.end()) != type.end() ||
+            (!type.empty() && type.back().first >= nchrom))
             throw std::runtime_error("Invalid SDD damage ordering or chromosome");
-    std::array<std::size_t,4> cursors{};
-    double weight_sum=0;
-    for(std::size_t chr=0;chr<nchrom;++chr) {
-        const auto length=reference[2*chr].sequence.size();
-        if(reference[2*chr+1].sequence.size()!=length) throw std::runtime_error("SDD reference strands differ in length");
-        for(std::size_t strand=0;strand<2;++strand) {
-            const auto& ref=reference[2*chr+strand];
-            std::vector<std::size_t> masks,cuts;
-            auto extract=[&](std::size_t type,bool is_cut,std::vector<std::size_t>& positions) {
-                auto& cursor=cursors[type];
-                const auto& sites=damage[type];
-                while(cursor<sites.size()&&sites[cursor].first==chr) {
-                    auto coordinate=sites[cursor++].second;
-                    if(!coordinate) throw std::runtime_error("SDD coordinates must be one-based");
-                    if(coordinate>length) {++result.ignored_sites;continue;}
+    std::array<std::size_t, 4> cursors{};
+    double weight_sum = 0;
+    for (std::size_t chr = 0; chr < nchrom; ++chr) {
+        const auto length = reference[2 * chr].sequence.size();
+        if (reference[2 * chr + 1].sequence.size() != length)
+            throw std::runtime_error("SDD reference strands differ in length");
+        for (std::size_t strand = 0; strand < 2; ++strand) {
+            const auto& ref = reference[2 * chr + strand];
+            std::vector<std::size_t> masks, cuts;
+            auto extract = [&](std::size_t type, bool is_cut, std::vector<std::size_t>& positions) {
+                auto& cursor = cursors[type];
+                const auto& sites = damage[type];
+                while (cursor < sites.size() && sites[cursor].first == chr) {
+                    auto coordinate = sites[cursor++].second;
+                    if (!coordinate)
+                        throw std::runtime_error("SDD coordinates must be one-based");
+                    if (coordinate > length) {
+                        ++result.ignored_sites;
+                        continue;
+                    }
                     // Bond after genomic base k; on the reverse FASTA strand
                     // it is L-k. Base damage instead maps to k-1 or L-k.
-                    const auto offset=strand?length-coordinate:(is_cut?coordinate:coordinate-1);
-                    if(!is_cut || (offset>0 && offset<length)) positions.push_back(offset);
+                    const auto offset =
+                        strand ? length - coordinate : (is_cut ? coordinate : coordinate - 1);
+                    if (!is_cut || (offset > 0 && offset < length))
+                        positions.push_back(offset);
                 }
-                if(strand) std::reverse(positions.begin(),positions.end());
+                if (strand)
+                    std::reverse(positions.begin(), positions.end());
             };
-            extract(strand?2:1,false,masks);
-            extract(strand?3:0,true,cuts);
-            const bool segmented=!cuts.empty();
+            extract(strand ? 2 : 1, false, masks);
+            extract(strand ? 3 : 0, true, cuts);
+            const bool segmented = !cuts.empty();
             cuts.push_back(length);
-            std::size_t start=0,mask_index=0,index=1;
-            for(auto end:cuts) {
-                if(end==start) continue;
-                auto seq=ref.sequence.masked_slice(start,end-start,masks,mask_index);
-                const double weight=static_cast<double>(seq.size())/total_bases*
-                    (bias?GCBias::get_GCbias(seq.gc_fraction()):1.0);
+            std::size_t start = 0, mask_index = 0, index = 1;
+            for (auto end : cuts) {
+                if (end == start)
+                    continue;
+                auto seq = ref.sequence.masked_slice(start, end - start, masks, mask_index);
+                const double weight = static_cast<double>(seq.size()) / total_bases *
+                                      (bias ? GCBias::get_GCbias(seq.gc_fraction()) : 1.0);
                 result.weights.push_back(0.0);
                 result.weights.push_back(weight);
-                weight_sum+=weight;
-                result.records.push_back({segmented?ref.id+"_segment_"+std::to_string(index):ref.id,std::move(seq)});
-                ++index;start=end;
+                weight_sum += weight;
+                result.records.push_back(
+                    {segmented ? ref.id + "_segment_" + std::to_string(index) : ref.id,
+                     std::move(seq)});
+                ++index;
+                start = end;
             }
         }
     }
     // Match prior length weights; a zero GC total stays zero (bulk allocation
     // handles zero-mass cells, while single-cell sequencing uses segment GC).
-    if(bias && weight_sum>0) for(auto& w:result.weights) w/=weight_sum;
+    if (bias && weight_sum > 0)
+        for (auto& w : result.weights)
+            w /= weight_sum;
     return result;
 }
-void write_genome_fasta(const std::string& path,const GenomeRecords& records) {
-    std::ofstream output(path,std::ios::binary|std::ios::trunc);
-    if(!output) throw std::runtime_error("Cannot write damaged FASTA: "+path);
-    for(const auto& r:records) {output<<'>'<<r.id<<'\n';r.sequence.write(output);output<<'\n';}
+
+void write_genome_fasta(const std::string& path, const GenomeRecords& records) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output)
+        throw std::runtime_error("Cannot write damaged FASTA: " + path);
+    for (const auto& r : records) {
+        output << '>' << r.id << '\n';
+        r.sequence.write(output);
+        output << '\n';
+    }
     output.close();
-    if(!output) throw std::runtime_error("Failed writing damaged FASTA: "+path);
+    if (!output)
+        throw std::runtime_error("Failed writing damaged FASTA: " + path);
 }
 } // namespace radiseq
 
-// std::vector<double> buildMutatedCellGenome_from_MM(const std::string& outputPath, const std::string& fileName, const std::string& mutationFile, char* genomeTemplate_data, size_t templateSize, long ref_seq_length, NGSParameters& parameters){
-//     size_t outFileSize = templateSize+10000;                                                                    // Temporary variable to hold the size of the current file being processed. This get dynamically changed if needed. Starts with undamagedfile size +10kb extra
-//     //std::string mutFile = *parameters.get_output_directory()+"/mutations.txt";
-//     std::string outFilePath = outputPath+fileName;                                                              // Path to the output fasta file that we want to write
-//     char* outFileMapping = createMemoryMappedFile(outFilePath,outFileSize);                                     // Create a memory mapped output file for each damaged cell genome
-//     char* position_in_MM = outFileMapping;                                                                      // Pointer to the current position in the MM as we write. Starts with the pointer to the beginning
-//     std::vector<double> chrm_seg_weights;                                                                      // This is a vector to hold the weights of each chromosome segment scaled to its length
-//     if (position_in_MM == nullptr){return chrm_seg_weights;}                                                    // Return if the template file memory map is not valid
-//     std::vector<double> chrm_GC_bias;                                                                           // Temporary vector to hold the GC bias associated with each chromosome segment
-//     long total_seq_length = ref_seq_length*2;                                                                   // Twice the length because it has two strands contributing
-//     std::string chromID_A;                                                                                      // Strings to hold the chrom IDs and Sequences from the file
-//     std::string chromSeq_A;
-//     std::string chromID_B;
-//     std::string chromSeq_B;
-//     long seqStartIndex = 0;                                                                                     // Variable that will hold the starting index for each chromsome sequence in the genome
-//     const int batchSize = 100;                                                                                  // Define a batch size for writing data to the output file. These much data will be stored in cache before writing it on the file
-//     std::vector<std::string> batch_buffer;                                                                      // Create a buffer for storing output data.
-//     size_t position = 0;                                                                                        // Temporary variable to hold the last read position in the memory map
-//     double GCslope = GCBias::get_GCbias_slope();                                                                // Temporary variable to hold the GC biase slope to avoid calling the function again and again
-  
-//     // std::cout << "check0" << std::endl;
-//     int num_chrom = parameters.get_number_chromo();
-
-//     std::vector<Chromosome_Metadata> cdata_matrix;
-
-//     std::string input_mutations_path = *parameters.get_input_mutations_path();
-//     std::string output_mutations_path = *parameters.get_output_directory() + "/mutations.json";
-
-//     bool flag = check_mutation_file(input_mutations_path);
-
-//     if (flag == true){
-//         cdata_matrix = input_mutation_file(input_mutations_path).cdata_matrix;
-//     }
-//     else if (flag == false){
-//         cdata_matrix = mutation_generator(parameters);
-//         std::string cell_id = rng::random_id();
-//         //std::cout << cell_id << std::endl;
-//         //std::cin.get();
-//         Cell_Metadata cell;
-//         cell.cell_id = cell_id;
-//         cell.cdata_matrix = cdata_matrix;
-//         output_mutation_file(cell, output_mutations_path);
-//     }
-//     else{
-//         //throw some error
-//     }
-//     std::cout << "check" << std::endl;
-//     // for (int kk = 0; kk < cdata_matrix.size(); kk++){
-//     //     std::cout << cdata_matrix[kk].chromosome_number << std::endl;
-//     // }
-
-//     // std::cin.get();
-
-//     int chromCount = 1;
-//     while (readFastaMemoryMap(genomeTemplate_data, templateSize, position, chromID_A, chromSeq_A, chromID_B, chromSeq_B)){// Get forward, backward sequences and their repective IDs for each chroms, one at a time
-//         long seq_length = chromSeq_A.size();
-//         int i = chromCount - 1;
-//         cdata_matrix[i].chromA_id = chromID_A;
-//         cdata_matrix[i].chromB_id = chromID_B;
-//         //create mutated mirror of cell within cdata_matrix, then write it to file after the while loop is over
-//         //this way I don't have to make some unreadable logic to write out to file while still mutating the cell
-//         long long start_make = 0;
-//         for (long long k = 0; k < seq_length; k++) { 
-//             long long idx = start_make + k;
-//             if (idx < 0 || idx > seq_length) {
-//                 break;
-//             }
-//             cdata_matrix[i].chromA_seq += chromSeq_A[idx];
-//         }
-//         for (long long k = 0; k < seq_length; ++k) {
-//             long long idx = start_make + k + 1;
-//             if (idx < 0 || idx > seq_length) {
-//                 break;
-//             }
-//             cdata_matrix[i].chromB_seq += chromSeq_B[seq_length - idx];   //front fill rev-comp leading indel chromosome
-//         }
-//         // for (int f = 0; f < seq_length; f++){
-//         //     std::cout << cdata_matrix[i].chromA_seq[f] << cdata_matrix[i].chromB_seq[f] << " ";
-//         // }
-//         if (cdata_matrix[i].num_mutations == 0){//if current chromosome has no mutation
-//             //do nothing lol
-//         }
-//         else{
-//             for (int j = 0; j < cdata_matrix[i].mdata_matrix.size(); j++){
-//                 //std::cout << "check4" << std::endl;
-//                 if (cdata_matrix[i].mdata_matrix[j].mutation_type == "longdel"){
-//                     //std::cout << "check5" << std::endl;
-//                     int mutLocation = static_cast<int>(std::floor(cdata_matrix[i].mdata_matrix[j].normalized_position * static_cast<double>(seq_length)));            // pick mutation loacation on sequence
-//                     cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                     int length = cdata_matrix[i].mdata_matrix[j].length;
-//                     long long start = 0;
-//                     cdata_matrix[i].chromA_seq.erase(mutLocation, length);
-//                     cdata_matrix[i].chromB_seq.erase(mutLocation, length);
-//                     seq_length = seq_length - length;
-//                 }
-//                 else if (cdata_matrix[i].mdata_matrix[j].mutation_type == "balinv"){
-//                     //std::cout << "check6" << std::endl;
-//                     std::string C1A = "";
-//                     std::string C1B = "";
-//                     int mutLocation = static_cast<int>(std::floor(cdata_matrix[i].mdata_matrix[j].normalized_position * static_cast<double>(seq_length)));            // pick mutation loacation on sequence
-//                     cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                     int length = cdata_matrix[i].mdata_matrix[j].length;
-//                     long long start_mut = mutLocation;
-//                     long long start = 0;
-//                     for (int k = 0; k < length; k++) {
-//                         int idx = start_mut + k;
-//                         if (idx < 0 || idx > seq_length) {
-//                             break;
-//                         }
-//                         C1A += cdata_matrix[i].chromA_seq[idx];
-//                     }
-//                     for (int k = 0; k < length; k++) {
-//                         int idx = start_mut + k;
-//                         if (idx < 0 || idx > seq_length) {
-//                             break;
-//                         }
-//                         C1B += cdata_matrix[i].chromB_seq[idx];
-//                     }
-//                     reverse(C1A.begin(), C1A.end());
-//                     reverse(C1B.begin(), C1B.end());
-//                     for (int k = 0; k < length; k++) {
-//                         int idx = start_mut + k;
-//                         if (idx < 0 || idx > seq_length) {
-//                             break;
-//                         }
-//                         cdata_matrix[i].chromA_seq[idx] = C1B[k];
-//                     }
-//                     for (int k = 0; k < length; k++) {
-//                         int idx = start_mut + k;
-//                         if (idx < 0 || idx > seq_length) {
-//                             break;
-//                         }
-//                         cdata_matrix[i].chromB_seq[idx] = C1A[k];
-//                     }
-//                 }
-//                 else if (cdata_matrix[i].mdata_matrix[j].mutation_type == "baltrans"){
-//                     //std::cout << "check7" << std::endl;
-//                     std::string C1A = "";
-//                     std::string C1B = "";
-//                     std::string C2A = "";
-//                     std::string C2B = "";
-//                     if (cdata_matrix[i].chromosome_number < cdata_matrix[i].mdata_matrix[j].pair){
-//                         int length = cdata_matrix[i].mdata_matrix[j].length;
-//                         int mutLocation = seq_length - length - 1;            // pick mutation loacation on sequence
-//                         cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                         long long start_mut = mutLocation;
-//                         long long start = 0;
-//                         for (long long k = mutLocation; k < seq_length; k++) {
-//                             long long idx = start + k;
-//                             if (idx < 0 || idx > seq_length) {
-//                                 break;
-//                             }
-//                             C1A += cdata_matrix[i].chromA_seq[idx];
-//                         }
-//                         for (long long k = mutLocation + length; k < seq_length; k++){
-//                             long long idx = start + k;
-//                             if (idx < 0 || idx > seq_length) {
-//                                 break;
-//                             }
-//                             C1B += cdata_matrix[i].chromB_seq[idx];
-//                         }
-//                         cdata_matrix[i].chromA_seq.erase(mutLocation, length);
-//                         cdata_matrix[i].chromB_seq.erase(mutLocation, length);
-//                         seq_length = seq_length - length + cdata_matrix[cdata_matrix[i].mdata_matrix[j].pair - 1].mdata_matrix[j].length;
-//                     }
-//                     else if (cdata_matrix[i].chromosome_number > cdata_matrix[i].mdata_matrix[j].pair){
-//                         int length = cdata_matrix[i].mdata_matrix[j].length;
-//                         int mutLocation = seq_length - length - 1;            // pick mutation loacation on sequence
-//                         cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                         long long start_mut = mutLocation;
-//                         long long start = 0;
-//                         for (long long k = mutLocation; k < seq_length; k++) { 
-//                             long long idx = start + k;
-//                             if (idx < 0 || idx > seq_length) {
-//                                 break;
-//                             }
-//                             C2A += cdata_matrix[i].chromA_seq[idx];
-//                         }
-//                         for (long long k = 0; k < mutLocation; k++) {
-//                             long long idx = start + k;
-//                             if (idx < 0 || idx > seq_length) {
-//                                 break;
-//                             }
-//                             C2B += cdata_matrix[i].chromB_seq[idx];   //front fill rev-comp leading translocated chromosome
-//                         }
-//                         cdata_matrix[i].chromA_seq.erase(mutLocation, length);
-//                         cdata_matrix[i].chromB_seq.erase(mutLocation, length);
-//                         seq_length = seq_length - length + cdata_matrix[cdata_matrix[i].mdata_matrix[j].pair - 1].mdata_matrix[j].length;
-
-//                         cdata_matrix[i].chromA_seq += C1A;
-//                         cdata_matrix[i].chromB_seq += C1B;
-//                         cdata_matrix[cdata_matrix[i].mdata_matrix[j].pair - 1].chromA_seq += C2A;
-//                         cdata_matrix[cdata_matrix[i].mdata_matrix[j].pair - 1].chromA_seq += C2B;
-
-//                     }
-//                     else if (cdata_matrix[i].chromosome_number == cdata_matrix[i].mdata_matrix[j].pair){
-//                         cdata_matrix[i].mdata_matrix[j].mutation_type = "none";
-//                     }
-//                 }
-//                 else if (cdata_matrix[i].mdata_matrix[j].mutation_type == "indel"){
-//                     //std::cout << "check8" << std::endl;
-//                     if (cdata_matrix[i].mdata_matrix[j].inordel == "del"){
-//                         int mutLocation = static_cast<int>(std::floor(cdata_matrix[i].mdata_matrix[j].normalized_position * static_cast<double>(seq_length)));            // pick mutation loacation on sequence
-//                         cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                         int length = cdata_matrix[i].mdata_matrix[j].length;
-//                         long long start = 0;
-//                         cdata_matrix[i].chromA_seq.erase(mutLocation, length);
-//                         cdata_matrix[i].chromB_seq.erase(mutLocation, length);
-//                         seq_length = seq_length - length;
-//                     }
-//                     else if (cdata_matrix[i].mdata_matrix[j].inordel == "in"){
-//                         int mutLocation = static_cast<int>(std::floor(cdata_matrix[i].mdata_matrix[j].normalized_position * static_cast<double>(seq_length)));            // pick mutation loacation on sequence
-//                         cdata_matrix[i].mdata_matrix[j].position = mutLocation;
-//                         int length = cdata_matrix[i].mdata_matrix[j].length;
-//                         long long start = 0;
-//                         const std::string random_insertion = generateDNA(length);
-//                         const std::string random_insertion_forward_comp = forwardComplement(random_insertion);
-//                         cdata_matrix[i].chromA_seq.insert(mutLocation, random_insertion);
-//                         cdata_matrix[i].chromB_seq.insert(mutLocation, random_insertion_forward_comp);
-//                     }
-//                 }
-//                 else if (cdata_matrix[i].mdata_matrix[j].mutation_type == "none"){
-//                     continue;
-//                 }
-//                 else{
-//                     throw std::invalid_argument("Mutation type"+cdata_matrix[i].mdata_matrix[j].mutation_type  +" unknown.");
-//                 }
-//             }
-//         }
-//         //std::cout << "check?" << std::endl;
-//         chromCount++;
-//         seqStartIndex += seq_length;
-//     }
-//     //std::cout << "check9" << std::endl;
-//     for (int i = 0; i < num_chrom; i++){
-//         //write-out function calls
-//         //const std::string long_deletion_data = fileName + ", chromosome: " + std::to_string(chromCount) + ", long deletion at position " + std::to_string(mutLocation) + " of length " + std::to_string(length) + "\n";
-//         //report_mutations(mutationFile, long_deletion_data);
-//         //push mutated chromosome into buffer
-//         batch_buffer.push_back(cdata_matrix[i].chromA_id+"\n"+cdata_matrix[i].chromA_seq+"\n");
-//         chrm_seg_weights.push_back(0.0);                                                                    // Corresponds to the chromosome ID
-//         chrm_seg_weights.push_back(static_cast<double>(cdata_matrix[i].chromA_seq.size())/total_seq_length);            
-//         if (GCslope != 0.0){                                                                                // Go through the calculation of GC bias only if there is a non-zero bias set
-//             double chrm_GC_fraction = GCBias::get_GCfraction(cdata_matrix[i].chromA_seq);                                   // Get the GC fraction in the chromosome segment 
-//             chrm_GC_bias.push_back(0.0);                                                                    // Corresponds to the chromosome ID
-//             chrm_GC_bias.push_back(GCBias::get_GCbias(chrm_GC_fraction));                                   // Stores the GC bias into a vector for each chromosome segment        
-//         }  
-
-//         std::reverse(cdata_matrix[i].chromB_seq.begin(), cdata_matrix[i].chromB_seq.end());
-
-//         batch_buffer.push_back(cdata_matrix[i].chromB_id+"\n"+cdata_matrix[i].chromB_seq+"\n");
-//         chrm_seg_weights.push_back(0.0);                                                                    // Corresponds to the chromosome ID
-//         chrm_seg_weights.push_back(static_cast<double>(cdata_matrix[i].chromB_seq.size())/total_seq_length);            
-//         if (GCslope != 0.0){                                                                                // Go through the calculation of GC bias only if there is a non-zero bias set
-//             double chrm_GC_fraction = GCBias::get_GCfraction(cdata_matrix[i].chromB_seq);                                   // Get the GC fraction in the chromosome segment 
-//             chrm_GC_bias.push_back(0.0);                                                                    // Corresponds to the chromosome ID
-//             chrm_GC_bias.push_back(GCBias::get_GCbias(chrm_GC_fraction));                                   // Stores the GC bias into a vector for each chromosome segment        
-//         }
-//     }
-//     //std::cout << "check10" << std::endl;
-//     writeBatchToMMFile(batch_buffer, position_in_MM, outFileMapping, outFileSize, outFilePath);                 // If there are unwritten data in batch buffer, write that too when the loop ends
-//     if (msync(outFileMapping, outFileSize, MS_SYNC) == -1){                                                     // After writing your data to the memory-mapped file using mmap, before closing the file, call msync to flush/sync the changes.
-//         perror("\nERROR: Failed to synchronize memory-mapped data to file.\n");
-//     }
-//     munmap(outFileMapping, outFileSize);                                                                        // Unmap the memory-map to avoid memory leaks after use
-//     if(!chrm_GC_bias.empty()){                                                                                  // Modify chromosome segment weights if there is GC bias also to be considered
-//         double total_chrm_weight{0};                                                                            // A temporary variable to hold the total weight from each chrm weight for normalization 
-//         for (size_t i = 0; i<chrm_seg_weights.size(); ++i){
-//             chrm_seg_weights[i] *= (1+chrm_GC_bias[i]);                                                         // Length weight * GC bias weight in ragne [1,2]. GC bias is changed into this range to avoid total bias being 0 when GC bias is 0.
-//             total_chrm_weight += chrm_seg_weights[i];                                                           // Sum up all the individual chrm weights for normalization
-//         }
-
-//         for (size_t i =0; i<chrm_seg_weights.size(); i++){
-//             chrm_seg_weights[i] /= total_chrm_weight;                                                           // Divide each chromosome length with the total weight to normalize the vector
-//         }
-//     }
-//     return (chrm_seg_weights);
-// }
-
+// Mutation positions are resolved in forward-strand coordinates. Helpers
+// below carry paired edits through the reverse strand and truth report.
 namespace {
 
 struct ReservedInterval {
@@ -1835,7 +1310,6 @@ std::vector<double> buildMutatedCellGenome_from_MM(
 
     return weights;
 }
-
 
 std::string generateDNA(int n) { //generate random string for insertions
     const char bases[] = {'A', 'T', 'C', 'G'};

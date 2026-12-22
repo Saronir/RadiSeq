@@ -535,118 +535,6 @@ void writeBatchToMMFile(std::vector<std::string>& batch_buffer, char*& position_
 
 
 //------------------------------------------------------------------------------------------------------------------------
-// A function to read the undamaged genome template. Every odd and even sequences will be read simultaneously. Odd
-// sequence corresponds to the forward strand sequence and the even ones corresponds to the reverse complementary strand sequence. 
-// They will be stored to A and B tagged strings respectively (Not optimized version)
-//------------------------------------------------------------------------------------------------------------------------
-/* int readFastaTemplate(std::ifstream& fastaFile, std::string& chrom_ID_A, std::string& chrom_seq_A, std::string& chrom_ID_B, std::string& chrom_seq_B){
-    chrom_seq_A.clear();                                                                                  // Clear the previously stored value if any
-    chrom_seq_B.clear();
-    std::string tmpString;                                                                                // Temporary vector to hold each line value
-    int success_flag{0};                                                                                  // This will return 0 if no more sequences left to read
-    char tmpChar = '-';
-   
-    while(tmpChar!='>' && !fastaFile.eof() ){                                                             // Skip any empty fields before the chromosome ID
-        fastaFile.get(tmpChar);
-    }
-    
-    if(tmpChar!='>'){                                                                                     // Return if '>' char is nowhere to be found in the file
-        return 0;
-    }
-    
-    // Get the forward strand ID and sequence
-    getline(fastaFile,chrom_ID_A);                                                                        // Read the chromosome ID and store it in the string passed
-    chrom_ID_A.insert(0,1,'>');                                                                           // Reintroduce '>' in the beginning of the chrom A ID, since the get() function removed it
-    while((!fastaFile.eof()) && (fastaFile.peek()!='>')){                                                 // Read the sequences over multiple lines until the next ID or end
-        tmpString.clear();
-        getline(fastaFile,tmpString);
-        if(tmpString[0]!='>' && !tmpString.empty()){                                                      // If it is really a sequence line and not empty, then
-            if (tmpString[tmpString.size() - 1] == '\r'){ tmpString.resize(tmpString.size() - 1); }       // Remove the carriage return function from the end of each line
-            chrom_seq_A.append(tmpString);                                                                // Merge multiple lines of chrom seq to one
-            success_flag++;
-        }
-    }
-    
-    if (!success_flag){return 0;}                                                                         // Return false if the forward strand cannot be read
-    
-    // Get the reverse complementary strand ID and sequence
-    getline(fastaFile,chrom_ID_B);                                                                        // Read the chromosome ID and store it in the string passed
-    while((!fastaFile.eof()) && (fastaFile.peek()!='>')){                                                 // Read the sequences over multiple lines until the next ID or end
-        tmpString.clear();
-        getline(fastaFile,tmpString);
-        if(tmpString[0]!='>' && !tmpString.empty()){                                                      // If it is really a sequence line and not empty, then
-            if (tmpString[tmpString.size() - 1] == '\r'){ tmpString.resize(tmpString.size() - 1); }       // Remove the carriage return function from the end of each line
-            chrom_seq_B.append(tmpString);                                                                // Merge multiple lines of chrom seq to one
-            success_flag++;
-        }
-    }
-    return(success_flag);                                                                                 // Return 0 if either reached end or if no sequence found
-} */
-//------------------------------------------------------------------------------------------------------------------------
-
-
-
-//------------------------------------------------------------------------------------------------------------------------
-// A function to read the undamaged genome template. Every odd and even sequences will be read simultaneously. Odd
-// sequence corresponds to the forward strand sequence and the even ones corresponds to the reverse complementary strand sequence. 
-// They will be stored to A and B tagged strings respectively (This is an optimized version)
-//------------------------------------------------------------------------------------------------------------------------
-/* int readFastaTemplate(std::ifstream& fastaFile, std::string& chrom_ID_A, std::string& chrom_seq_A, std::string& chrom_ID_B, std::string& chrom_seq_B){
-    chrom_seq_A.clear();                                                                                  // Clear the previously stored value if any
-    chrom_seq_B.clear();
-    std::string tmpString;                                                                                // Temporary vector to hold each line value
-    int success_flag{0};                                                                                  // This will return 0 if no more sequences left to read
-    char tmpChar;
-
-    // Get the forward strand ID
-    while (fastaFile >> tmpChar){                                                                         // Assign each character from file to tmpChr
-        if (tmpChar == '>'){                                                                              // If the '>' is found in the file
-            getline(fastaFile, chrom_ID_A);                                                               // Read the chromosome ID and store it in the string passed
-            chrom_ID_A = '>' + chrom_ID_A;                                                                // Reintroduce '>' in the beginning of the chrom A ID, since the get() function removed it
-            break;                                                                                        // Break the loop if chrom_ID_A is found
-        }
-    }
-
-    if (chrom_ID_A.empty()){                                                                              // If no '>' character is found in the entire file, then exit
-        return 0;
-    }
-
-    // Get the forward strand sequence
-    while (fastaFile >> tmpString){                                                                       // Assign the next whole string to tmpString variable
-        tmpString.erase(std::remove(tmpString.begin(), tmpString.end(), '\r'), tmpString.end());          // Remove any carriage return ('\r') characters from tmpString
-        chrom_seq_A += tmpString;                                                                         // Forward sequence
-        success_flag++;
-        break;                                                                                            // Break the loop before proceeding to the next line in the file
-    }
-
-    if (!success_flag){                                                                                   // Return false if the forward strand cannot be read
-        return 0;
-    }
-
-    // Read the reverse complementary strand ID
-    while (fastaFile >> tmpChar){
-        if (tmpChar == '>'){
-            getline(fastaFile, chrom_ID_B);
-            chrom_ID_B = '>' + chrom_ID_B;                                                                // Reintroduce '>' in the beginning of the chrom A ID, since the get() function removed it
-            break;                                                                                        // Break the loop if the second '>' character corresponding to the reverse strand ID is found
-        }
-    }
-
-    // Read the reverse complementary strand sequence
-    while (fastaFile >> tmpString){                                                                       // Assign the next whole string to tmpString variable
-        tmpString.erase(std::remove(tmpString.begin(), tmpString.end(), '\r'), tmpString.end());          // Remove any carriage return ('\r') characters from tmpString
-        chrom_seq_B += tmpString;                                                                         // Reverse sequence
-        success_flag++;
-        break;                                                                                            // Break the loop before proceeding to the next line in the file
-    }
-
-    return success_flag;                                                                                  // Return 0 if either reached end or if no sequence found
-} */
-//------------------------------------------------------------------------------------------------------------------------
-
-
-
-//------------------------------------------------------------------------------------------------------------------------
 // A function to read the undamaged genome from a memory map instead of reading from file. Every odd and even sequences will 
 // be read simultaneously. Odd sequence corresponds to the forward strand sequence and the even ones corresponds to the 
 // reverse complementary strand sequence. They will be stored to A and B tagged strings respectively 
@@ -923,9 +811,6 @@ void generate_run_summaryReport(NGSParameters& parameter, NGSsdd& SDDdata){
     if(*parameter.get_coverage_distribution() == "mda"){
         report_file<<" The wholge-genome amplification coverage profile used                : Multiple Displacement Amplification (MDA)\n";
     }else report_file<<" The wholge-genome amplification coverage profile used                : Uniform amplification\n";
-    /*report_file<<" Maximum number of errors allowed per read                            : ";
-    if(parameter.get_max_errors_in_read()<0) report_file<<"Unlimited\n";
-    else report_file<<parameter.get_max_errors_in_read()<<"\n";*/
     
     report_file<<" The rate of read artifacts formation                                 : "<<parameter.get_read_artifacts_rate()<<"\n";
     if(parameter.get_paired_end_sequencing()){
