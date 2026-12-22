@@ -97,30 +97,35 @@ void readParameterFile(const std::string* paramfile, NGSParameters& parameter) {
 
 
 
-//------------------------------------------------------------------------------------------------------------------------
-// A function to count the number of exposure entries included in an SDD file and also to build a list of lines locations
-// that corresponds to the starting of new exposures. This list will have (number of exposure +1) elements. The last 
-// element would be the end position of the SDD file
-//------------------------------------------------------------------------------------------------------------------------
+// Index exposure boundaries in binary mode. Appending EOF lets a worker read
+// exposure i as the half-open interval [offsets[i], offsets[i + 1]).
 int countExposuresSDD(const std::string* path, std::vector<std::streampos>& offsets) {
-    std::ifstream input(*path,std::ios::binary);
-    if(!input) throw std::runtime_error("Cannot read SDD: "+*path);
+    std::ifstream input(*path, std::ios::binary);
+    if (!input)
+        throw std::runtime_error("Cannot read SDD: " + *path);
     offsets.clear();
-    bool header=false;
+    bool in_exposures = false;
     std::string line;
-    while(true) {
-        auto pos=input.tellg();
-        if(!std::getline(input,line)) break;
-        if(!header) {
-            if(!line.empty() && line.front()=='*') header=true;
-        } else if(!line.empty() && line.front()=='2') offsets.push_back(pos);
+    while (true) {
+        auto pos = input.tellg();
+        if (!std::getline(input, line))
+            break;
+        if (!in_exposures) {
+            if (!line.empty() && line.front() == '*')
+                in_exposures = true;
+        } else if (!line.empty() && line.front() == '2') {
+            // SDD event class 2 starts a new exposure.
+            offsets.push_back(pos);
+        }
     }
-    if(input.bad() || !header) throw std::runtime_error("Invalid SDD header or read error: "+*path);
-    input.clear();input.seekg(0,std::ios::end);
-    const auto end=input.tellg();
-    if(end<0 || offsets.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    if (input.bad() || !in_exposures)
+        throw std::runtime_error("Invalid SDD header or read error: " + *path);
+    input.clear();
+    input.seekg(0, std::ios::end);
+    const auto end = input.tellg();
+    if (end < 0 || offsets.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         throw std::runtime_error("Invalid SDD size or exposure count");
-    const auto count=static_cast<int>(offsets.size());
+    const auto count = static_cast<int>(offsets.size());
     offsets.push_back(end);
     return count;
 }
@@ -167,27 +172,37 @@ std::vector<double> readActualDosefile(const std::string* dosefile, int lineCoun
 
 
 
-//------------------------------------------------------------------------------------------------------------------------
-// A function to read any file that is formatted like an SDD file and get specific header fields 
-//------------------------------------------------------------------------------------------------------------------------
-void readSDDfileHeader(const std::string* path,NGSsdd& data,bool first) {
+// The first particle defines the chromosome layout. Each input still needs
+// its own expected dose and chromosome sizes to validate the merge.
+void readSDDfileHeader(const std::string* path, NGSsdd& data, bool first) {
     std::ifstream input(*path);
-    if(!input) throw std::runtime_error("Cannot read SDD header: "+*path);
+    if (!input)
+        throw std::runtime_error("Cannot read SDD header: " + *path);
     std::string line;
-    bool dose=false,sizes=false,end=false;
-    while(std::getline(input,line)) {
-        if(line.empty()) continue;
-        if(line.front()=='*') {end=true;break;}
-        if(line.find("Dose or fluence")==0) {
-            if(dose) throw std::runtime_error("Duplicate SDD dose header");
-            data.set_expected_dose_gy(&line);dose=true;
-        } else if(line.find("Chromosome sizes")==0) {
-            if(sizes) throw std::runtime_error("Duplicate SDD chromosome header");
-            data.set_chrom_size_bp(&line);sizes=true;
-            if(first) data.set_cell_ploidy_and_chrom_mappping(&line);
+    bool dose = false, sizes = false, end = false;
+    while (std::getline(input, line)) {
+        if (line.empty())
+            continue;
+        if (line.front() == '*') {
+            end = true;
+            break;
+        }
+        if (line.find("Dose or fluence") == 0) {
+            if (dose)
+                throw std::runtime_error("Duplicate SDD dose header");
+            data.set_expected_dose_gy(&line);
+            dose = true;
+        } else if (line.find("Chromosome sizes") == 0) {
+            if (sizes)
+                throw std::runtime_error("Duplicate SDD chromosome header");
+            data.set_chrom_size_bp(&line);
+            sizes = true;
+            if (first)
+                data.set_cell_ploidy_and_chrom_mappping(&line);
         }
     }
-    if(!end||!dose||!sizes) throw std::runtime_error("Incomplete SDD header: "+*path);
+    if (!end || !dose || !sizes)
+        throw std::runtime_error("Incomplete SDD header: " + *path);
 }
 
 std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* filename){
@@ -432,25 +447,31 @@ int getNextChromSeq(std::ifstream& ref_seq, std::string& chrom_seq, std::string&
 // read the chromosome sequence, and merge multiple lines together. The string passed by reference will get the value of 
 // the chromosome sequence. By calling this function in a loop, we can get all the chromosome seqs one-by-one
 //------------------------------------------------------------------------------------------------------------------------
-int getNextChromSeq_MM(const char* data, size_t size, size_t& position,
-                       std::string& sequence, std::string& id, bool keep_empty, bool uppercase){
-    const auto& bytes=radiseq::fasta_bytes();
-    sequence.clear(); id.clear();
+int getNextChromSeq_MM(const char* data, size_t size, size_t& position, std::string& sequence,
+                       std::string& id, bool keep_empty, bool uppercase) {
+    const auto& bytes = radiseq::fasta_bytes();
+    sequence.clear();
+    id.clear();
     while (position < size) {
-        while (position < size && data[position] != '>' && data[position] != '\0') ++position;
-        if (position == size || data[position] == '\0') return 0;
+        while (position < size && data[position] != '>' && data[position] != '\0')
+            ++position;
+        if (position == size || data[position] == '\0')
+            return 0;
         size_t end = position;
-        while (end < size && data[end] != '\n' && data[end] != '\0') ++end;
-        id.assign(data+position, end-position);
-        id.erase(id.find_last_not_of(" \n\r\t")+1);
-        position = end < size && data[end] == '\n' ? end+1 : end;
+        while (end < size && data[end] != '\n' && data[end] != '\0')
+            ++end;
+        id.assign(data + position, end - position);
+        id.erase(id.find_last_not_of(" \n\r\t") + 1);
+        position = end < size && data[end] == '\n' ? end + 1 : end;
         sequence.clear();
         while (position < size && data[position] != '>' && data[position] != '\0') {
-            const unsigned char c=data[position++];
-            const auto entry=bytes[c];
-            if (!entry.space) sequence += uppercase ? entry.upper : static_cast<char>(c);
+            const unsigned char c = data[position++];
+            const auto entry = bytes[c];
+            if (!entry.space)
+                sequence += uppercase ? entry.upper : static_cast<char>(c);
         }
-        if (keep_empty || !sequence.empty()) return 1;
+        if (keep_empty || !sequence.empty())
+            return 1;
     }
     return 0;
 }
@@ -598,63 +619,62 @@ int readFastaMemoryMap(const char* genomeTemplate_data, size_t templateSize, siz
 
 
 
-//------------------------------------------------------------------------------------------------------------------------
-// This function makes read quality distribution vector based on the read quality profile provided in the 'read_quality_file'.
-// These read quality files are expected to be formatted according to the ART read simulation program profiler. 
-// The data must be arranged in pairs such that each line in the pair has the same identifier and position number.  
-// The first line in a pair is a list of quality scores in ascending order and the second line are the corresponding cumulative
-// frequencies of the quality scores. Identifier can be 'A','T','G','C' and '.' . The identifier indicate if the quality score
-// is specific to a nitrogen base or if it is specified for the combination of all base with '.' 
-// This function will only consider quality scores with identifier '.' in this program. Need modifications if base-specific
-// score to be considered.
-//------------------------------------------------------------------------------------------------------------------------
-void make_quality_distribution(std::ifstream& input, QualityProfile& profile){
+// For each cycle ART supplies two rows, sorted scores followed by cumulative
+// counts. Only the combined ('.') rows contribute to the per-cycle CDF.
+void make_quality_distribution(std::ifstream& input, QualityProfile& profile) {
     profile.clear();
     std::string line;
     while (std::getline(input, line)) {
-        if (line.empty() || line[0] != '.') continue;
+        if (line.empty() || line[0] != '.')
+            continue;
         std::istringstream scores(line);
-        char marker; int position;
+        char marker;
+        int position;
         if (!(scores >> marker >> position) || position != static_cast<int>(profile.size()))
             throw std::runtime_error("Invalid quality profile position");
         std::vector<unsigned short> values;
         std::string score_token;
         while (scores >> score_token) {
-            int score=0;
-            const auto parsed=std::from_chars(score_token.data(),score_token.data()+score_token.size(),score);
-            if (parsed.ec!=std::errc{} || parsed.ptr!=score_token.data()+score_token.size())
+            int score = 0;
+            const auto parsed =
+                std::from_chars(score_token.data(), score_token.data() + score_token.size(), score);
+            if (parsed.ec != std::errc{} || parsed.ptr != score_token.data() + score_token.size())
                 throw std::runtime_error("Invalid quality scores");
-            if (score < 0 || score >= 80) throw std::runtime_error("Quality score outside [0,79]");
+            if (score < 0 || score >= 80)
+                throw std::runtime_error("Quality score outside [0,79]");
             values.push_back(static_cast<unsigned short>(score));
         }
-        if (!scores.eof() || values.empty() || !std::is_sorted(values.begin(),values.end()))
+        if (!scores.eof() || values.empty() || !std::is_sorted(values.begin(), values.end()))
             throw std::runtime_error("Invalid quality scores");
-        if (!std::getline(input, line)) throw std::runtime_error("Missing quality frequencies");
+        if (!std::getline(input, line))
+            throw std::runtime_error("Missing quality frequencies");
         std::istringstream frequencies(line);
         int frequency_position;
-        if (!(frequencies >> marker >> frequency_position) || marker != '.' || frequency_position != position)
+        if (!(frequencies >> marker >> frequency_position) || marker != '.' ||
+            frequency_position != position)
             throw std::runtime_error("Mismatched quality profile frequency row");
         std::vector<unsigned long long> counts;
         std::string token;
         while (frequencies >> token) {
-            unsigned long long count=0;
-            const auto result=std::from_chars(token.data(),token.data()+token.size(),count);
-            if (result.ec!=std::errc{} || result.ptr!=token.data()+token.size())
+            unsigned long long count = 0;
+            const auto result = std::from_chars(token.data(), token.data() + token.size(), count);
+            if (result.ec != std::errc{} || result.ptr != token.data() + token.size())
                 throw std::runtime_error("Invalid cumulative quality frequencies");
             counts.push_back(count);
         }
-        if (counts.size() != values.size() || counts.empty() || counts.back() == 0 || !std::is_sorted(counts.begin(), counts.end()))
+        if (counts.size() != values.size() || counts.empty() || counts.back() == 0 ||
+            !std::is_sorted(counts.begin(), counts.end()))
             throw std::runtime_error("Invalid cumulative quality frequencies");
         QualityCdf distribution;
         distribution.reserve(values.size());
         for (std::size_t i = 0; i < counts.size(); ++i) {
             const long double cumulative = static_cast<long double>(counts[i]) / counts.back();
-            const auto key = static_cast<unsigned>(std::ceil(cumulative * radiseq::quality::outcomes))
-                             + radiseq::quality::first_draw - 1;
+            const auto key = static_cast<unsigned>(std::ceil(cumulative * radiseq::quality::outcomes)) +
+                             radiseq::quality::first_draw - 1;
             // Keep the first score for an equal quantized key, exactly as
             // std::map::emplace did. Subsequent entries have zero mass.
-            if (distribution.empty() || distribution.back().first!=key)
-                distribution.emplace_back(key,values[i]);
+            if (distribution.empty() || distribution.back().first != key)
+                distribution.emplace_back(key, values[i]);
         }
         profile.push_back(std::move(distribution));
     }
