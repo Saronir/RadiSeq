@@ -20,12 +20,12 @@ actual_dose_delivered_data                  = ""                      # Path to 
 random_seed                                 = 0                       # Specify the seed number if the RNG needs to be initialized with a fixed seed
                                                                       # If 0, system chooses one effective seed and records it in the manifest
 
-number_of_threads                           = 1                       # Specify the number of  threads you want to use to run the program. Default is 1
+number_of_threads                           = 1                       # WGS read workers or total INDUCE threads at total_thread_budget = 0
 
-reference_genome_FASTAfile                  = default                 # Path to the reference genome file. Default path is hard-coded, but user can change.
+reference_genome_FASTAfile                  = default                 # The default looks for Human_reference_genome.fa in radiSeqData.
 
 acceptable_difference_in_seq_length_percent = 10                      # Specify what is the maximum acceptable difference in the lengths of the reference genome provided 
-                                                                      # and the genome length of the Monte Carlo model in percentage. 
+                                                                      # and the Monte Carlo model, checked per chromosome in tolerance mode.
 
 output_directory_path                       = ./output                # Path to the directory where the output fastq files should be stored
 
@@ -51,7 +51,7 @@ number_of_cells_to_sequence                 = 5                       # Specify 
 read_length                                 = 0                       # Specify the read length to be generated. 0 will default to the maximum allowable read length
 
 total_read_coverage                         = 0.01                    # Specify the total read coverage you want to get from this sequencing. If single-cell sequencing
-                                                                      # the read coverage will get distributed over the total number of cells seqeunced
+                                                                      # the read coverage will get distributed over the total number of cells sequenced
 
 coverage_distribution                       = Uniform                 # Specify the read coverage distribution mode to be used in single-cell sequencing. The generated read coverage can 
                                                                       # either be "Uniform" or be "MDA" to represent uniform amplification or multiple displacement amplification respectively
@@ -72,13 +72,12 @@ mode_DNA_fragment_length                    = 400                     # Mode val
 
 beta_of_beta_distribution                   = 4.5                     # Beta parameter value for the beta distribution that will be used to represent the fragment size distribution
 
-maximum_errors_in_reads                     = -1                      # Specify the maximum number of indel errors that you are okay to have in a read. 
-                                                                      # Default value of -1 indicates that there is no limit or threshold to the number of errors in a read
+# Legacy inputs. The current read generator accepts these settings but does not
+# filter reads by their number of errors or fraction of unknown bases.
+maximum_errors_in_reads                     = -1
+#max_fraction_unknown_bases_in_reads         = 1.0
 
-#max_fraction_unknown_bases_in_reads         = 1.0                     # Specify what fraction of the bases in a read can be unknown ('N'). Reads with more than this threshold will be ignored.
-                                                                      # Expect a double value in range 0 to 1. 
-
-fraction_of_other_oriented_read_pairs       = 0.0                     # Specify what fraction of the read pairs needs to be in orientations other than inward-oriented (RF, FF, RR read pairs)
+fraction_of_other_oriented_read_pairs       = 0.0                     # Fraction outside the usual inward-facing pair orientation
 
 read_artifacts_rate                         = 0.0                     # Specify the read artifact formation rate for both read 1 and 2 combined
 
