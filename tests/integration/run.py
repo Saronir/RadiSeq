@@ -404,8 +404,10 @@ def main():
         a.out
         or REPO / 'integration-results' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     ).resolve()
+    if not a.simulation_only:
+        require(" " not in str(work), "IGV batch export requires an output path without spaces")
     work.mkdir(parents=True, exist_ok=False)
-    # RadiSeq parameter parsing does not reliably support spaces in file paths; relative paths are used below.
+    # Relative input paths keep the generated parameter files portable.
     summary = {
         'status': 'RUNNING',
         'git_commit': git('rev-parse', 'HEAD'),

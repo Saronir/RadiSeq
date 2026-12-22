@@ -617,10 +617,8 @@ def main():
         '--regression requires repository executable',
     )
     a.work = a.out.resolve()
-    require(
-        not any(c.isspace() for c in str(a.work) + str(a.data_dir)),
-        'Use paths without whitespace (RadiSeq legacy parser)',
-    )
+    if a.bio == 'full':
+        require(" " not in str(a.work), "IGV batch export requires an output path without spaces")
     a.work.mkdir(parents=True, exist_ok=False)
     report = dict(
         status='RUNNING',

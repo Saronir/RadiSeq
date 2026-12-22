@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_install(executable):
-    with tempfile.TemporaryDirectory(prefix="radiseq-example-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="radiseq example ") as tmp:
         install = Path(tmp)
         shutil.copy2(executable, install / "RadiSeq")
         (install / "radiSeqData").symlink_to(ROOT / "radiSeqData", target_is_directory=True)
