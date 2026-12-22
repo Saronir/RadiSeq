@@ -10,7 +10,7 @@ static void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
 
-// Independent copy of the phase 4 decisions, using std::mt19937 directly.
+// Compute the scalar reference decisions independently with std::mt19937.
 static void reference(std::string& seq, std::vector<short>& q, std::mt19937& gen) {
     for (std::size_t i=0; i<seq.size(); ++i) {
         if (seq[i]=='N') { q[i]=1; continue; }

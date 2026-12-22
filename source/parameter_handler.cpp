@@ -271,11 +271,7 @@ void NGSParameters::set_parameters(std::string* paramName, std::string* paramVal
         set_max_acceptable_seq_length_difference(paramValue);
     } else if (*paramName == "output_directory_path") {
         set_output_directory(paramValue);
-    }
-    // else if (*paramName == "DSB_threshold_in_bp"){
-    //     set_dsb_threshold(paramValue);
-    // }
-    else if (*paramName == "illumina_sequencer") {
+    } else if (*paramName == "illumina_sequencer") {
         set_sequencer(paramValue);
     } else if (*paramName == "custom_read1_quality_profile_path") {
         set_custom_r1_quality_profile_path(paramValue);

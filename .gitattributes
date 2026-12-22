@@ -1,0 +1,2 @@
+# Keep the unmodified third-party header collapsed in GitHub reviews.
+include/json.hpp linguist-vendored

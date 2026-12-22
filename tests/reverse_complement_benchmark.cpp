@@ -1,4 +1,4 @@
-// Identical driver linked against the phase 3 and phase 4 library objects.
+// Use the same inputs and driver when comparing reverse-complement implementations.
 #include "fastafile_handler.h"
 #include <chrono>
 #include <cstdint>
