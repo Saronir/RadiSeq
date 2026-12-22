@@ -6,15 +6,19 @@
 #include <cstddef>
 #include <vector>
 
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) && !defined(RADISEQ_DISABLE_AVX2)
+#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__)) &&         \
+    !defined(RADISEQ_DISABLE_AVX2)
 #define RADISEQ_AVX2_TARGET __attribute__((target("avx2")))
 #include <immintrin.h>
 #endif
 
-namespace rng { class BulkMT; }
+namespace rng {
+class BulkMT;
+}
+
 namespace radiseq::quality {
-// The legacy uniform distribution is inclusive on [2,10000001].
-inline constexpr unsigned outcomes = 10000000;
+// Binary search defines the draw-to-score mapping. Indexed and SIMD
+// lookups preserve it. Alias preserves the score probabilities only.
 enum class Method { binary, avx2, alias, indexed, simd256, simd512 };
 bool available(Method);
 Method selected_method();
@@ -25,20 +29,24 @@ bool have_avx2();
 // Each 4-byte entry handles up to two intervals. Denser buckets fall back
 // to the full CDF, preserving even one-ticket outcomes.
 struct IndexedRow {
-    static constexpr unsigned width=1u<<16;
-    static constexpr unsigned char search=255;
+    static constexpr unsigned width = 1u << 16;
+    static constexpr unsigned bucket_count = (outcomes + width - 1) / width;
+    static constexpr unsigned char search = 255; // outside the supported Phred range [0, 79]
+
     struct Entry {
         unsigned short last;
         unsigned char first, second;
     };
-    std::array<Entry,(outcomes+width-1)/width> entries;
+
+    std::array<Entry, bucket_count> entries;
     explicit IndexedRow(const QualityCdf&);
-    unsigned short lookup(const QualityCdf&,unsigned draw) const;
-    unsigned short sample(const QualityCdf& row,unsigned draw) const {
-        const unsigned x=draw-2;
-        const auto& e=entries[x/width];
-        const auto score=(x%width <= e.last) ? e.first : e.second;
-        return score==search ? lookup(row,draw) : score;
+    unsigned short lookup(const QualityCdf&, unsigned draw) const;
+
+    unsigned short sample(const QualityCdf& row, unsigned draw) const {
+        const unsigned ticket = draw - first_draw;
+        const auto& bucket = entries[ticket / width];
+        const auto score = ticket % width <= bucket.last ? bucket.first : bucket.second;
+        return score == search ? lookup(row, draw) : score;
     }
 };
 
@@ -47,12 +55,14 @@ struct AliasRow {
         unsigned cutoff;
         unsigned short primary, alternate;
     };
+
     std::vector<Column> columns;
     unsigned shift = 0;
 
     explicit AliasRow(const QualityCdf&);
+
     unsigned short sample(unsigned draw) const {
-        const unsigned x = draw - 2;
+        const unsigned x = draw - first_draw;
         const auto& c = columns[x & (columns.size() - 1)];
         return (x >> shift) < c.cutoff ? c.primary : c.alternate;
     }
@@ -64,15 +74,27 @@ struct alignas(32) ThresholdBlock {
     int keys[8];
     unsigned short scores[8];
 
-    // Each row ends in the maximum draw. Chunks before it can have no hit.
-    RADISEQ_AVX2_TARGET static inline unsigned short sample(const ThresholdBlock* b, unsigned draw) {
-        const auto x = _mm256_set1_epi32(static_cast<int>(draw));
-        for (;; ++b) {
-            const auto keys = _mm256_load_si256(reinterpret_cast<const __m256i*>(b->keys));
-            const auto below = _mm256_cmpgt_epi32(x, keys);
-            const unsigned hits = 0xffu ^ static_cast<unsigned>(
-                _mm256_movemask_ps(_mm256_castsi256_ps(below)));
-            if (hits) return b->scores[__builtin_ctz(hits)];
+    // Scalar equivalent: return the score of the first key >= draw.
+    // The constructor repeats the final key to fill the last block. That key
+    // is last_draw, so a valid draw always finds a lane before leaving the row.
+    RADISEQ_AVX2_TARGET static inline unsigned short sample(const ThresholdBlock* block,
+                                                            unsigned draw) {
+        const auto draws = _mm256_set1_epi32(static_cast<int>(draw));
+        for (;; ++block) {
+            const auto thresholds = _mm256_load_si256(reinterpret_cast<const __m256i*>(block->keys));
+            // Both values fit in signed 32 bits. Equality belongs to this score.
+            const auto too_small = _mm256_cmpgt_epi32(draws, thresholds);
+
+            // Reinterpret the bits without converting to floats. Movemask puts
+            // lane 0 in bit 0. Invert just the eight comparison bits.
+            const auto skipped =
+                static_cast<unsigned>(_mm256_movemask_ps(_mm256_castsi256_ps(too_small)));
+            const unsigned matches = skipped ^ 0xffu;
+            if (matches) {
+                // Count trailing zeros only for a nonzero mask.
+                const unsigned first_match = __builtin_ctz(matches);
+                return block->scores[first_match];
+            }
         }
     }
 };
@@ -85,22 +107,22 @@ class Sampler {
     std::vector<IndexedRow> index;
     // One flat array of actual int objects for cross-cycle gathers.
     std::vector<int> packed;
-    void scalar_group(short*,int,int,rng::BulkMT&) const;
+    void scalar_group(short* dst, int begin, int count, rng::BulkMT& gen) const;
 #if defined(RADISEQ_AVX2_TARGET) && !defined(RADISEQ_DISABLE_SIMD)
-    __attribute__((target("avx2,no-avx512f")))
-    void fill256(short*,int,rng::BulkMT&) const;
-    __attribute__((target("avx512f,avx512bw")))
-    void fill512(short*,int,rng::BulkMT&) const;
+    __attribute__((target("avx2,no-avx512f"))) void fill256(short* dst, int length,
+                                                            rng::BulkMT& gen) const;
+    __attribute__((target("avx512f,avx512bw"))) void fill512(short* dst, int length,
+                                                             rng::BulkMT& gen) const;
 #endif
 #ifdef RADISEQ_AVX2_TARGET
     std::vector<ThresholdBlock> blocks;
     std::vector<std::size_t> offsets;
-    RADISEQ_AVX2_TARGET void fill_avx2(std::vector<short>&, int, int) const;
+    RADISEQ_AVX2_TARGET void fill_avx2(std::vector<short>& quality, int length, int thread) const;
 #endif
 public:
     Sampler() = default;
     Sampler(QualityProfile, Method);
-    void fill(std::vector<short>&, int length, int thread) const;
+    void fill(std::vector<short>& quality, int length, int thread) const;
 };
 } // namespace radiseq::quality
 #endif

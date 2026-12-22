@@ -764,7 +764,9 @@ void make_quality_distribution(std::ifstream& input, QualityProfile& profile){
         QualityCdf distribution;
         distribution.reserve(values.size());
         for (std::size_t i = 0; i < counts.size(); ++i) {
-            const auto key = static_cast<unsigned int>(std::ceil(static_cast<long double>(counts[i])/counts.back()*10000000.0L))+1;
+            const long double cumulative = static_cast<long double>(counts[i]) / counts.back();
+            const auto key = static_cast<unsigned>(std::ceil(cumulative * radiseq::quality::outcomes))
+                             + radiseq::quality::first_draw - 1;
             // Keep the first score for an equal quantized key, exactly as
             // std::map::emplace did. Subsequent entries have zero mass.
             if (distribution.empty() || distribution.back().first!=key)

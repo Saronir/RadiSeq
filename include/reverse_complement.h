@@ -11,10 +11,11 @@ struct Counts {
 
 // Buffers must be disjoint. Uppercase A/C/G/T are known, all other bytes map to N.
 using Transform = Counts (*)(const char*, char*, std::size_t);
+
 struct Kernel {
     const char* name;
-    Transform transform;  // skips counting for reads
-    Transform count;      // also returns reference statistics
+    Transform transform; // skips counting for reads
+    Transform count;     // also returns reference statistics
 };
 
 bool available(std::string_view name);
