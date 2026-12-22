@@ -86,7 +86,7 @@ def command(a, argv, cwd, log, env=None, stdout_file=None, monitor_dir=None):
     """Linux process-group watchdog. Sampling, not a cgroup hard memory limit."""
     argv=list(map(str,argv)); log.parent.mkdir(parents=True,exist_ok=True)
     timing=log.with_suffix(log.suffix+'.time'); t0=time.monotonic(); peak=peak_thr=peak_disk=0; samples=[]; abort=None
-    wrapped=['/usr/bin/time','-f','%U %S %M','-o',str(timing),*argv]
+    wrapped=[a.gnu_time,'-f','%U %S %M','-o',str(timing),*argv]
     print('Running', ' '.join(argv[:4]),'->',log,flush=True)
     with log.open('w') as f:
         f.write('COMMAND: '+repr(argv)+'\n'); f.flush()
@@ -237,7 +237,9 @@ def main():
     a.coverage=a.coverage if a.coverage is not None else (.5 if a.profile=='quick' else 10);a.low_coverage=a.low_coverage if a.low_coverage is not None else a.coverage/10
     modes=set(a.modes.split(','));require(modes and modes<={'control','sdd','mutagen','induce'},'Unknown mode'); require(0<a.low_coverage<a.coverage and a.cells>=1 and 1<=a.scale<=10 and a.dsbs>=1 and a.seed>0 and a.repeats>=1 and a.threads>=1 and a.end_tolerance>=0,'Invalid suite settings');require(all(v>0 for v in (a.timeout,a.max_rss_gib,a.min_free_gib,a.min_available_gib)),'Invalid limits')
     budgets=list(dict.fromkeys([a.threads]+[int(s) for s in a.sweep.split(',') if s]));require(min(budgets)>0,'Invalid thread budget')
-    a.radiseq=a.radiseq.resolve();a.data_dir=a.data_dir.resolve();require(a.radiseq.is_file() and os.access(a.radiseq,os.X_OK) and a.data_dir.is_dir(),'Missing RadiSeq executable/data');require(Path('/usr/bin/time').is_file(),'GNU time required')
+    a.radiseq=a.radiseq.resolve();a.data_dir=a.data_dir.resolve();require(a.radiseq.is_file() and os.access(a.radiseq,os.X_OK) and a.data_dir.is_dir(),'Missing RadiSeq executable/data')
+    a.gnu_time = shutil.which('time')
+    require(a.gnu_time, 'GNU time required on PATH')
     aligner=shutil.which('bwa-mem2') or shutil.which('bwa');missing=[]
     if a.bio!='simulation':
         if not aligner: missing.append('bwa or bwa-mem2')

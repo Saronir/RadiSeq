@@ -29,7 +29,7 @@ acceptable_difference_in_seq_length_percent = 10                      # Specify 
 
 output_directory_path                       = ./output                # Path to the directory where the output fastq files should be stored
 
-#DSB_threshold_in_bp                         = 10                      # Maximum distance between two opposite strand break to be considered as part of a 
+#DSB_threshold_in_bp                         = 10                      # Maximum distance between two opposite strand break to be considered as part of a
                                                                       # double-strand break (DSB). Specify the distance in bp
 
 illumina_sequencer                          = HiSeqX                  # Name of the Illumina sequencer to be used for sequencing. Only the following names

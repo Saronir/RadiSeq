@@ -23,55 +23,76 @@ struct SequencingPipelineConfig {
     double maximum_fraction_failed_fragments = 0.0;
 };
 
-
 struct InduceSeqConfig {
-    bool enabled=false, generate_reads=true, compress_output=true, output_dsbs=false,
-        output_sequenced_dsbs=false, remove_strands_with_ssbs=true;
-    int dsb_threshold=10, p5_length=58;
-    double max_overlap=.3, keep_probability=.2;
-    std::string p7_adapter="AGATCGGAAGAGCACACGTCTGAACTCCAGTCACIIIIIIATCTCGTATGCCGTCTTCTGCTTG";
+    bool enabled = false, generate_reads = true, compress_output = true, output_dsbs = false,
+         output_sequenced_dsbs = false, remove_strands_with_ssbs = true;
+    int dsb_threshold = 10, p5_length = 58;
+    double max_overlap = .3, keep_probability = .2;
+    std::string p7_adapter = "AGATCGGAAGAGCACACGTCTGAACTCCAGTCACIIIIIIATCTCGTATGCCGTCTTCTGCTTG";
     std::string fragment_path, probability_path, cache_path, parameter_path;
 };
 
 struct SimulationMode {
     std::optional<bool> sdd_requested, mutagen_requested, induce_requested;
     std::string ploidy; // required for FASTA-derived layouts
-    std::string chromosome_order="paired";
-    int unpaired_chromosomes=0;
-    bool sdd_damage=false, mutagen=false, explicit_config=false;
-    bool layout_options=false;
+    std::string chromosome_order = "paired";
+    int unpaired_chromosomes = 0;
+    bool sdd_damage = false, mutagen = false, explicit_config = false;
+    bool layout_options = false;
     std::string layout_source;
-    int chromosome_count=0, mapping=0;
+    int chromosome_count = 0, mapping = 0;
 };
 
-class NGSParameters{
+class NGSParameters {
     SimulationMode mode;
-    bool strict_reference_identity=false, exact_sdd_lengths=false;
-    unsigned requested_seed=0;
-    std::map<std::string,std::string> assigned_parameters;
+    bool strict_reference_identity = false, exact_sdd_lengths = false;
+    unsigned requested_seed = 0;
+    std::map<std::string, std::string> assigned_parameters;
     std::string reference_identity_json, final_output_directory;
     void resolve_protocol();
     void resolve_models();
     InduceSeqConfig induce_config;
     enum class ParamSource { normal, main_user, induce_default, induce_user };
-    ParamSource source=ParamSource::normal;
+    ParamSource source = ParamSource::normal;
     std::set<std::string> main_keys;
     SequencingPipelineConfig pipeline_config;
+
 public:
-    unsigned get_requested_seed() const{return requested_seed;}
-    const auto& get_assigned_parameters() const{return assigned_parameters;}
-    bool require_reference_identity() const {return strict_reference_identity;}
-    bool exact_reference_lengths() const {return exact_sdd_lengths;}
-    void set_reference_identity(std::string identity){reference_identity_json=std::move(identity);}
-    const std::string& get_reference_identity() const {return reference_identity_json;}
-    void set_staged_output(const std::string& stage,const std::string& final_path){output_directory=stage;final_output_directory=final_path;}
-    const std::string& get_final_output_directory() const {return final_output_directory.empty()?output_directory:final_output_directory;}
-    const SimulationMode& get_simulation_mode() const {return mode;}
+    unsigned get_requested_seed() const { return requested_seed; }
+
+    const auto& get_assigned_parameters() const { return assigned_parameters; }
+
+    bool require_reference_identity() const { return strict_reference_identity; }
+
+    bool exact_reference_lengths() const { return exact_sdd_lengths; }
+
+    void set_reference_identity(std::string identity) { reference_identity_json = std::move(identity); }
+
+    const std::string& get_reference_identity() const { return reference_identity_json; }
+
+    void set_staged_output(const std::string& stage, const std::string& final_path) {
+        output_directory = stage;
+        final_output_directory = final_path;
+    }
+
+    const std::string& get_final_output_directory() const {
+        return final_output_directory.empty() ? output_directory : final_output_directory;
+    }
+
+    const SimulationMode& get_simulation_mode() const { return mode; }
+
     void finalize_simulation_mode(int exposures, int chromosomes, int mapping, bool from_sdd);
     std::string resolved_mode_summary() const;
-    const InduceSeqConfig& get_induce_config() const {return induce_config;}
+
+    const InduceSeqConfig& get_induce_config() const { return induce_config; }
+
     const SequencingPipelineConfig& get_pipeline_config() const { return pipeline_config; }
-    int get_phase_thread_budget() {return pipeline_config.total_thread_budget ? pipeline_config.total_thread_budget : get_number_of_threads();}
+
+    int get_phase_thread_budget() {
+        return pipeline_config.total_thread_budget ? pipeline_config.total_thread_budget
+                                                   : get_number_of_threads();
+    }
+
 private:
     std::string default_parameter_file;                                          // Object holding defualt parameter file path w.r.t the dataFolderPath
     std::string default_parameter_file_name;                                     // Object holding defualt parameter file name. Hard-coded value
@@ -187,7 +208,7 @@ public:
     //int get_dsb_threshold();                                                     // function to get the DSB threshold values
 
     void set_input_mutations_path(std::string*);
-    const std::string* get_input_mutations_path(); 
+    const std::string* get_input_mutations_path();
 
     void set_sequencer(std::string*);                                            // function to set the name of the illumina sequencer
     const std::string* get_sequencer();                                          // function to get the sequencer name
@@ -337,11 +358,6 @@ public:
 
     void set_number_chromo(std::string*);
     int get_number_chromo();
-
 };
-
-
-
-
 
 #endif

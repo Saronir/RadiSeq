@@ -17,27 +17,37 @@
 NGSsdd::NGSsdd(): num_of_SDDs(0),num_of_exposures(0),num_of_damagedCells_toBuild(0),num_chroms(0) {}
 
 // Reuse the raw-file identity scan so that layout and identity agree.
-void NGSsdd::initialize_reference_layout(NGSParameters& p, const std::vector<std::pair<std::string,long>>& records) {
-    const auto& mode=p.get_simulation_mode();
+void NGSsdd::initialize_reference_layout(NGSParameters& p,
+                                         const std::vector<std::pair<std::string, long>>& records) {
+    const auto& mode = p.get_simulation_mode();
     std::vector<long> sizes;
     sizes.reserve(records.size());
-    for(const auto& record:records) sizes.push_back(record.second);
-    if(sizes.size()>static_cast<std::size_t>(std::numeric_limits<int>::max()/2)) throw std::runtime_error("Too many FASTA records");
-    const auto unpaired=static_cast<std::size_t>(mode.unpaired_chromosomes);
-    if(mode.ploidy=="haploid") {chrom_mapping_type=0;chrom_size_bp=sizes;}
-    else {
-        if(unpaired>=sizes.size()) throw std::invalid_argument("Diploid FASTA requires at least one paired chromosome record");
-        const auto paired=sizes.size()-unpaired;
-        chrom_mapping_type=mode.chromosome_order=="paired"?1:2;
-        if(chrom_mapping_type==1) for(std::size_t i=0;i<paired;++i) {chrom_size_bp.push_back(sizes[i]);chrom_size_bp.push_back(sizes[i]);}
-        else for(int copy=0;copy<2;++copy) chrom_size_bp.insert(chrom_size_bp.end(),sizes.begin(),sizes.begin()+paired);
-        chrom_size_bp.insert(chrom_size_bp.end(),sizes.begin()+paired,sizes.end());
+    for (const auto& record : records)
+        sizes.push_back(record.second);
+    if (sizes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 2))
+        throw std::runtime_error("Too many FASTA records");
+    const auto unpaired = static_cast<std::size_t>(mode.unpaired_chromosomes);
+    if (mode.ploidy == "haploid") {
+        chrom_mapping_type = 0;
+        chrom_size_bp = sizes;
+    } else {
+        if (unpaired >= sizes.size())
+            throw std::invalid_argument("Diploid FASTA requires at least one paired chromosome record");
+        const auto paired = sizes.size() - unpaired;
+        chrom_mapping_type = mode.chromosome_order == "paired" ? 1 : 2;
+        if (chrom_mapping_type == 1)
+            for (std::size_t i = 0; i < paired; ++i) {
+                chrom_size_bp.push_back(sizes[i]);
+                chrom_size_bp.push_back(sizes[i]);
+            }
+        else
+            for (int copy = 0; copy < 2; ++copy)
+                chrom_size_bp.insert(chrom_size_bp.end(), sizes.begin(), sizes.begin() + paired);
+        chrom_size_bp.insert(chrom_size_bp.end(), sizes.begin() + paired, sizes.end());
     }
-    num_chroms=static_cast<int>(chrom_size_bp.size());
+    num_chroms = static_cast<int>(chrom_size_bp.size());
     set_chrom_end_loc();
 }
-
-
 
 //--------------------------------------------------------------------------------------------
 // This function processes all the SDD files given by the user
@@ -105,38 +115,46 @@ void NGSsdd::set_expected_dose_gy(std::string* sddField){
     if(!std::isfinite(dose)||dose<0) throw std::runtime_error("Invalid SDD expected dose");
     expected_dose_gy.push_back(dose);                                                // Obtain the dose value and convert string to double
 }
+
 void NGSsdd::set_chrom_size_bp(std::string* field) {
     std::vector<std::string> tokens;
-    stringToVec(',',field,tokens);
-    if(tokens.size()<3) throw std::runtime_error("Missing SDD chromosome sizes");
-    const int count=std::stoi(tokens[1]);
-    if(count<1 || tokens.size()!=static_cast<std::size_t>(count)+2)
+    stringToVec(',', field, tokens);
+    if (tokens.size() < 3)
+        throw std::runtime_error("Missing SDD chromosome sizes");
+    const int count = std::stoi(tokens[1]);
+    if (count < 1 || tokens.size() != static_cast<std::size_t>(count) + 2)
         throw std::runtime_error("SDD chromosome count mismatch");
     std::vector<long> sizes;
-    for(int i=0;i<count;++i) {
-        const long double bases=std::round(std::stold(tokens[i+2])*1e6L);
-        if(!std::isfinite(bases)||bases<1||bases>std::numeric_limits<long>::max())
+    for (int i = 0; i < count; ++i) {
+        const long double bases = std::round(std::stold(tokens[i + 2]) * 1e6L);
+        if (!std::isfinite(bases) || bases < 1 || bases > std::numeric_limits<long>::max())
             throw std::runtime_error("Invalid SDD chromosome length");
         sizes.push_back(static_cast<long>(bases));
     }
-    if(!chrom_size_bp.empty() && sizes!=chrom_size_bp)
+    if (!chrom_size_bp.empty() && sizes != chrom_size_bp)
         throw std::runtime_error("Merged SDD files use different chromosome sizes or ordering");
-    chrom_size_bp=std::move(sizes);
+    chrom_size_bp = std::move(sizes);
 }
+
 void NGSsdd::set_cell_ploidy_and_chrom_mappping(std::string*) {
-    num_chroms=static_cast<int>(chrom_size_bp.size());
+    num_chroms = static_cast<int>(chrom_size_bp.size());
     // Retain the previous duplicated-autosome mapping convention.
-    if(num_chroms>=2 && chrom_size_bp[0]==chrom_size_bp[1]) chrom_mapping_type=1;
-    else if(num_chroms>=4 && chrom_size_bp[0]==chrom_size_bp[num_chroms/2-1]) chrom_mapping_type=2;
-    else chrom_mapping_type=0;
+    if (num_chroms >= 2 && chrom_size_bp[0] == chrom_size_bp[1])
+        chrom_mapping_type = 1;
+    else if (num_chroms >= 4 && chrom_size_bp[0] == chrom_size_bp[num_chroms / 2 - 1])
+        chrom_mapping_type = 2;
+    else
+        chrom_mapping_type = 0;
     set_chrom_end_loc();
 }
+
 void NGSsdd::set_chrom_end_loc() {
-    chrom_end_loc.assign(1,0);
-    long end=0;
-    for(auto length:chrom_size_bp) {
-        if(length>std::numeric_limits<long>::max()-end) throw std::overflow_error("SDD genome length overflow");
-        end+=length;
+    chrom_end_loc.assign(1, 0);
+    long end = 0;
+    for (auto length : chrom_size_bp) {
+        if (length > std::numeric_limits<long>::max() - end)
+            throw std::overflow_error("SDD genome length overflow");
+        end += length;
         chrom_end_loc.push_back(end);
     }
 }
@@ -187,94 +205,126 @@ std::streampos NGSsdd::get_exposureLines(int fileNumber, int exposureNumber){
     return(value);                                                                                      // Return the appropriate element in the fileNumber vector
 }
 
-
 namespace {
 long checked_integer(const std::string& token) {
-    std::size_t used=0;
-    const long value=std::stol(token,&used);
-    while(used<token.size() && std::isspace(static_cast<unsigned char>(token[used]))) ++used;
-    if(used!=token.size()) throw std::runtime_error("Invalid integer in SDD damage record: "+token);
+    std::size_t used = 0;
+    const long value = std::stol(token, &used);
+    while (used < token.size() && std::isspace(static_cast<unsigned char>(token[used])))
+        ++used;
+    if (used != token.size())
+        throw std::runtime_error("Invalid integer in SDD damage record: " + token);
     return value;
 }
-}
+} // namespace
+
 namespace radiseq {
-void parse_sdd_damage_line(const std::string& line,const std::vector<long>& sizes,SddDamageSet& result) {
-    auto text=line;
-    std::vector<std::string> fields,chrom,hits,parts;
-    stringToVec(';',&text,fields);
-    if(fields.size()<7) throw std::runtime_error("SDD damage record has fewer than seven fields");
-    stringToVec(',',&fields[2],chrom);
-    if(chrom.size()<2) throw std::runtime_error("Missing SDD chromosome identifier");
-    const long chromosome=checked_integer(chrom[1]);
-    if(chromosome<1 || static_cast<std::size_t>(chromosome)>sizes.size())
+void parse_sdd_damage_line(const std::string& line, const std::vector<long>& sizes,
+                           SddDamageSet& result) {
+    auto text = line;
+    std::vector<std::string> fields, chrom, hits, parts;
+    stringToVec(';', &text, fields);
+    if (fields.size() < 7)
+        throw std::runtime_error("SDD damage record has fewer than seven fields");
+    stringToVec(',', &fields[2], chrom);
+    if (chrom.size() < 2)
+        throw std::runtime_error("Missing SDD chromosome identifier");
+    const long chromosome = checked_integer(chrom[1]);
+    if (chromosome < 1 || static_cast<std::size_t>(chromosome) > sizes.size())
         throw std::runtime_error("SDD chromosome identifier outside model");
-    const long start=checked_integer(fields[3]);
-    if(start<0) throw std::runtime_error("Negative SDD damage block coordinate");
-    stringToVec('/',&fields[6],hits);
-    for(auto& hit:hits) {
-        stringToVec(',',&hit,parts);
-        if(parts.size()!=3) throw std::runtime_error("Malformed SDD damage description");
-        const long type=checked_integer(parts[0]),offset=checked_integer(parts[1]),status=checked_integer(parts[2]);
-        if(status==0) continue;
-        if(status<0 || type<1 || type>4 || offset<1 || offset-1>std::numeric_limits<long>::max()-start)
+    const long start = checked_integer(fields[3]);
+    if (start < 0)
+        throw std::runtime_error("Negative SDD damage block coordinate");
+    stringToVec('/', &fields[6], hits);
+    for (auto& hit : hits) {
+        stringToVec(',', &hit, parts);
+        if (parts.size() != 3)
+            throw std::runtime_error("Malformed SDD damage description");
+        const long type = checked_integer(parts[0]), offset = checked_integer(parts[1]),
+                   status = checked_integer(parts[2]);
+        if (status == 0)
+            continue;
+        if (status < 0 || type < 1 || type > 4 || offset < 1 ||
+            offset - 1 > std::numeric_limits<long>::max() - start)
             throw std::runtime_error("Invalid SDD damage type, status or offset");
-        const long local=start+offset-1;
-        if(local<1 || local>sizes[chromosome-1])
+        const long local = start + offset - 1;
+        if (local < 1 || local > sizes[chromosome - 1])
             throw std::runtime_error("SDD damage coordinate outside model chromosome");
-        result[type-1].emplace_back(static_cast<std::size_t>(chromosome-1),static_cast<std::size_t>(local));
+        result[type - 1].emplace_back(static_cast<std::size_t>(chromosome - 1),
+                                      static_cast<std::size_t>(local));
     }
 }
-void thin_sdd_damages(SddDamageSet& damage,double expected,double actual,std::uint32_t seed,
-                      std::size_t exposure,std::size_t file) {
-    if(!std::isfinite(expected)||!std::isfinite(actual)||expected<0||actual<0)
+
+void thin_sdd_damages(SddDamageSet& damage, double expected, double actual, std::uint32_t seed,
+                      std::size_t exposure, std::size_t file) {
+    if (!std::isfinite(expected) || !std::isfinite(actual) || expected < 0 || actual < 0)
         throw std::runtime_error("Invalid SDD actual or expected dose");
-    if(actual<=expected) return; // cannot add damages by thinning, including zero/zero
-    std::size_t total=0;
-    for(const auto& group:damage) total+=group.size();
-    const auto requested=std::round(static_cast<long double>(total)*(1-static_cast<long double>(expected)/actual));
-    const auto remove=static_cast<std::size_t>(std::min(static_cast<long double>(total),requested));
-    std::seed_seq ss{seed,static_cast<unsigned>(exposure),static_cast<unsigned>(static_cast<std::uint64_t>(exposure)>>32),
-                       static_cast<unsigned>(file),static_cast<unsigned>(static_cast<std::uint64_t>(file)>>32),0x534444U};
+    if (actual <= expected)
+        return; // cannot add damages by thinning, including zero/zero
+    std::size_t total = 0;
+    for (const auto& group : damage)
+        total += group.size();
+    const auto requested =
+        std::round(static_cast<long double>(total) * (1 - static_cast<long double>(expected) / actual));
+    const auto remove = static_cast<std::size_t>(std::min(static_cast<long double>(total), requested));
+    std::seed_seq ss{seed,
+                     static_cast<unsigned>(exposure),
+                     static_cast<unsigned>(static_cast<std::uint64_t>(exposure) >> 32),
+                     static_cast<unsigned>(file),
+                     static_cast<unsigned>(static_cast<std::uint64_t>(file) >> 32),
+                     0x534444U};
     std::mt19937 random(ss);
     // Preserve the old category-uniform, then site-uniform thinning law,
     // without sharing global RNG 0, rejection loops or vector erase shifts.
-    for(std::size_t i=0;i<remove;++i) {
-        std::array<std::size_t,4> active{};
-        std::size_t count=0;
-        for(std::size_t j=0;j<4;++j) if(!damage[j].empty()) active[count++]=j;
-        auto& group=damage[active[std::uniform_int_distribution<std::size_t>(0,count-1)(random)]];
-        const auto index=std::uniform_int_distribution<std::size_t>(0,group.size()-1)(random);
-        group[index]=group.back();group.pop_back();
+    for (std::size_t i = 0; i < remove; ++i) {
+        std::array<std::size_t, 4> active{};
+        std::size_t count = 0;
+        for (std::size_t j = 0; j < 4; ++j)
+            if (!damage[j].empty())
+                active[count++] = j;
+        auto& group = damage[active[std::uniform_int_distribution<std::size_t>(0, count - 1)(random)]];
+        const auto index = std::uniform_int_distribution<std::size_t>(0, group.size() - 1)(random);
+        group[index] = group.back();
+        group.pop_back();
     }
 }
-}
-radiseq::SddDamageSet NGSsdd::read_exposure(const std::vector<std::string>& paths,
-        std::size_t exposure,bool adjust_dose,std::uint32_t seed) const {
+} // namespace radiseq
+
+radiseq::SddDamageSet NGSsdd::read_exposure(const std::vector<std::string>& paths, std::size_t exposure,
+                                            bool adjust_dose, std::uint32_t seed) const {
     radiseq::SddDamageSet result;
-    for(std::size_t file=0;file<paths.size();++file) {
-        std::ifstream input(paths[file],std::ios::binary);
-        if(!input) throw std::runtime_error("Cannot read SDD: "+paths[file]);
-        const auto begin=exposureLine_vec.at(file).at(exposure),end=exposureLine_vec.at(file).at(exposure+1);
+    for (std::size_t file = 0; file < paths.size(); ++file) {
+        std::ifstream input(paths[file], std::ios::binary);
+        if (!input)
+            throw std::runtime_error("Cannot read SDD: " + paths[file]);
+        const auto begin = exposureLine_vec.at(file).at(exposure),
+                   end = exposureLine_vec.at(file).at(exposure + 1);
         input.seekg(begin);
-        if(!input || begin<0 || end<begin) throw std::runtime_error("Invalid SDD exposure range");
+        if (!input || begin < 0 || end < begin)
+            throw std::runtime_error("Invalid SDD exposure range");
         radiseq::SddDamageSet part;
         std::string line;
-        while(input && input.tellg()>=0 && input.tellg()<end && std::getline(input,line)) {
-            if(line.find_first_not_of(" \t\r")==std::string::npos) continue;
-            try {radiseq::parse_sdd_damage_line(line,chrom_size_bp,part);}
-            catch(const std::exception& e) {
-                throw std::runtime_error(paths[file]+" exposure "+std::to_string(exposure+1)+": "+e.what());
+        while (input && input.tellg() >= 0 && input.tellg() < end && std::getline(input, line)) {
+            if (line.find_first_not_of(" \t\r") == std::string::npos)
+                continue;
+            try {
+                radiseq::parse_sdd_damage_line(line, chrom_size_bp, part);
+            } catch (const std::exception& e) {
+                throw std::runtime_error(paths[file] + " exposure " + std::to_string(exposure + 1) +
+                                         ": " + e.what());
             }
         }
-        if(input.bad()) throw std::runtime_error("Error reading SDD exposure");
-        if(adjust_dose) radiseq::thin_sdd_damages(part,expected_dose_gy.at(file),
-                                                   actual_dose_delivered.at(file).at(exposure),seed,exposure,file);
-        for(std::size_t k=0;k<4;++k)
-            result[k].insert(result[k].end(),part[k].begin(),part[k].end());
+        if (input.bad())
+            throw std::runtime_error("Error reading SDD exposure");
+        if (adjust_dose)
+            radiseq::thin_sdd_damages(part, expected_dose_gy.at(file),
+                                      actual_dose_delivered.at(file).at(exposure), seed, exposure,
+                                      file);
+        for (std::size_t k = 0; k < 4; ++k)
+            result[k].insert(result[k].end(), part[k].begin(), part[k].end());
     }
-    for(auto& sites:result) {
-        std::sort(sites.begin(),sites.end());
-        sites.erase(std::unique(sites.begin(),sites.end()),sites.end());
+    for (auto& sites : result) {
+        std::sort(sites.begin(), sites.end());
+        sites.erase(std::unique(sites.begin(), sites.end()), sites.end());
     }
     return result;
 }

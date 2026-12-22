@@ -34,6 +34,14 @@ def test_install(executable):
         assert bad.returncode and "RADISEQ_DATA_DIR" in bad.stdout, bad.stdout
         assert not (work / "output").exists()
 
+        # Error messages must identify the assignment in a user's file.
+        config = work / "TestParameters.txt"
+        original = config.read_text()
+        config.write_text("# invalid value on line two\ntotal_thread_budget = invalid\n")
+        invalid = run()
+        assert invalid.returncode and "TestParameters.txt:2: total_thread_budget" in invalid.stdout
+        config.write_text(original)
+
         result = run()
         assert result.returncode == 0, result.stdout
         out = work / "output"

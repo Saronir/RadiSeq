@@ -2,6 +2,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <sstream>
 #include <cmath>
@@ -56,46 +57,41 @@ bool checkFolderExists(const char* folderPath){
 
 
 //------------------------------------------------------------------------------------------------------------------------
-// A function to read any file that is formatted like a parameter file. 
-// i.e, in the format:   ParameterName = Value  # comments
-//------------------------------------------------------------------------------------------------------------------------
-void readParameterFile(const std::string* paramfile, NGSParameters& parameter){
-    std::ifstream Pfile(*paramfile);
+// Keep interior spaces and '=' characters in paths. Both the defaults and
+// the user file use the same syntax. The first '#' starts a comment.
+void readParameterFile(const std::string* paramfile, NGSParameters& parameter) {
+    std::ifstream input(*paramfile);
+    if (!input)
+        throw std::runtime_error("Cannot read parameter file: " + *paramfile);
+
+    const auto trim = [](std::string_view text) {
+        constexpr auto whitespace = " \t\n\r";
+        const auto first = text.find_first_not_of(whitespace);
+        if (first == std::string_view::npos) return std::string{};
+        const auto last = text.find_last_not_of(whitespace);
+        return std::string(text.substr(first, last - first + 1));
+    };
+
     std::string line;
-
-    // Loop through each line in the file and extract value for each parameter. Ignore comments starting with '#'
-    while(std::getline(Pfile, line)){
-        // Process only non-empty lines
-        if (!line.empty()){
-
-            // Find the first '#' character in a line and ignore everything after '#' 
-            line = line.substr(0, line.find_first_of('#'));                                              // line data upto # or to the end of line if no # present
-
-            // Seperate ParameterName and Value from each line
-            if (line.find('=') == std::string::npos){continue;}                                          // If '=' sign is not in the line, skip to the next line
-            std::string data_before_equalSign{line.substr(0,line.find("="))};                            // line data upto '=' from the start of the line
-            std::string data_after_equalSign{line.substr(line.find("=")+1)};                             // line data after '=' to the end of the line
-
-            // Remove whitespaces before and after both ParameterName and Value
-            std::string space{" \t\n\r"};                                                                // Whitespace characters to be removed
-            size_t parameterName_begin{data_before_equalSign.find_first_not_of(space)};                  // Get the beginning of parameter name
-            size_t parameterName_end{data_before_equalSign.find_last_not_of(space)};                     // Get the end of parameter name
-            if (parameterName_begin != std::string::npos && parameterName_end !=std::string::npos){      // Process only lines with non-whitespace characters
-                std::string parameterName{data_before_equalSign.substr(parameterName_begin, parameterName_end-parameterName_begin+1)};
-                
-                size_t paramValue_begin{data_after_equalSign.find_first_not_of(space)};                  // Get the beginning of parameter value
-                size_t paramValue_end{data_after_equalSign.find_last_not_of(space)};                     // Get the end of parameter value
-                if (paramValue_begin != std::string::npos && paramValue_end !=std::string::npos){        // Process if the value field is not empty
-                    std::string parameterValue{data_after_equalSign.substr(paramValue_begin, paramValue_end-paramValue_begin+1)};
-                    parameter.set_parameters(&parameterName, &parameterValue);
-                }else{                                                                                   // If parameter specified but value is empty, print a error and exit
-                    std::cerr<<"\n ERROR: Parameter \""<<parameterName<<"\" cannot be specified with an empty value\n";
-                    throw std::runtime_error("RadiSeq file I/O failed; see preceding diagnostic");
-                }
-            }
+    std::size_t line_number = 0;
+    while (std::getline(input, line)) {
+        ++line_number;
+        const auto entry = std::string_view(line).substr(0, line.find('#'));
+        const auto separator = entry.find('=');
+        if (separator == std::string_view::npos) continue;
+        auto name = trim(entry.substr(0, separator));
+        if (name.empty()) continue;
+        auto value = trim(entry.substr(separator + 1));
+        try {
+            if (value.empty()) throw std::invalid_argument("cannot be specified with an empty value");
+            parameter.set_parameters(&name, &value);
+        } catch (const std::exception& error) {
+            throw std::runtime_error(*paramfile + ":" + std::to_string(line_number) +
+                                     ": " + name + ": " + error.what());
         }
     }
-    Pfile.close();
+    if (input.bad())
+        throw std::runtime_error("Error reading parameter file: " + *paramfile);
 }
 //------------------------------------------------------------------------------------------------------------------------
 
@@ -274,7 +270,7 @@ std::pair<int, std::vector<double>> readFragmentSizeDist(const std::string* file
         normalized_counts.push_back(static_cast<double>(fragment.second)/total_count);                  // Re-normalize the fragment counts
     }
     return {min_fragment_length, normalized_counts};                                                    // Return the minimum fragment length and the normalized fragment counts
-}   
+}
 //------------------------------------------------------------------------------------------------------------------------
 
 
