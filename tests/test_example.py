@@ -1,4 +1,5 @@
 """Run the README example from a fresh install, without touching user outputs."""
+
 import gzip
 import json
 import os
@@ -18,16 +19,28 @@ def test_install(executable):
         (install / "radiSeqData").symlink_to(ROOT / "radiSeqData", target_is_directory=True)
         work = install / "example_test"
         work.mkdir()
-        for name in ("TestParameters.txt", "test_fasta.fa", "test_sdd.txt", "test_sdd2.txt",
-                     "test_actualDose.txt", "test_actualDose2.txt"):
+        for name in (
+            "TestParameters.txt",
+            "test_fasta.fa",
+            "test_sdd.txt",
+            "test_sdd2.txt",
+            "test_actualDose.txt",
+            "test_actualDose2.txt",
+        ):
             shutil.copy2(ROOT / "example_test" / name, work)
 
         env = {key: value for key, value in os.environ.items() if not key.startswith("RADISEQ_")}
 
         def run(**settings):
-            return subprocess.run(["../RadiSeq", "./TestParameters.txt"], cwd=work,
-                                  env={**env, **settings}, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True, timeout=60)
+            return subprocess.run(
+                ["../RadiSeq", "./TestParameters.txt"],
+                cwd=work,
+                env={**env, **settings},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=60,
+            )
 
         # A typo in an explicit data directory must never select different profiles.
         bad = run(RADISEQ_DATA_DIR=str(install / "missing"))
